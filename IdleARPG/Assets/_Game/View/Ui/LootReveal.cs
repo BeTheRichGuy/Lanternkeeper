@@ -47,7 +47,15 @@ namespace Lanternkeeper.View
             _glow = UiKit.Fill(_card, "glow", -14f, -10f, 140f, 150f, Color.white);
             _glow.sprite = UiKit.Glow(ui, 64);
             var well = UiKit.Fill(_card, "well", 18f, 26f, 80f, 80f, new Color(0f, 0f, 0f, 0.55f));
+            // 12-02: rays of the rarity's colour turning behind the item, wide while it spins in, quiet after.
+            _rays = UiKit.Fill(_card, "rays", 0f, 0f, RaysSize, RaysSize, Color.clear);
+            _rays.sprite = UiKit.Rays(ui, 64, 10);
+            _rays.rectTransform.pivot = new Vector2(0.5f, 0.5f); // it turns about the well's middle, not its corner
+            _rays.rectTransform.anchoredPosition = new Vector2(58f, -66f);
             _icon = ui.Sprite(_card, "ui/dot", 26f, 34f, 64f, 64f); // 32 px art at ×2
+            // 11-25: the find's sockets over the bottom of its picture (SocketRow, the large holes)
+            _sockets = new SocketRow(ui, _card, SocketRow.Size.Large);
+            _sockets.Place(18f, 26f, 80f, 80f);
             _kind = UiKit.Label(_card, "", 112f, 10f, W - 124f, 16f, 14, TextAnchor.UpperLeft, UiKit.Gold, title: true);
             _name = UiKit.Label(_card, "", 112f, 30f, W - 124f, 24f, 20, TextAnchor.UpperLeft, Color.white, title: true);
             _base = UiKit.Label(_card, "", 112f, 58f, W - 124f, 30f, 12, TextAnchor.UpperLeft, UiKit.Dim);
@@ -67,6 +75,9 @@ namespace Lanternkeeper.View
             p.LeftClick = () => { _t = Mathf.Max(_t, Hold + In); OnOpenBag?.Invoke(); };
             p.Enter = () => _hover = true; // the card stays while the pointer reads it
             p.Exit = () => _hover = false;
+            // Critique 11 P0-2: a way to put it away, as the return card has (a click on the card still opens the bag).
+            var close = ui.Button(_card, "×", W - 26f, 6f, 20f, 18f, End);
+            close.GetComponentInChildren<Text>().fontSize = 12;
             _card.gameObject.SetActive(false);
             var flash = UiKit.Rect(ui.Root, "Loot Flash", 0f, 0f, 0f, 0f);
             flash.anchorMin = Vector2.zero; flash.anchorMax = Vector2.one;
@@ -76,15 +87,21 @@ namespace Lanternkeeper.View
             _flash.enabled = false;
         }
 
-        readonly Image _shine;
+        readonly Image _shine, _rays;
+        const float RaysSize = 136f;
+        /// <summary>12-02 희승 "빙글빙글": the item turns about its upright axis as the card lands, fast and slowing (ease-out).</summary>
+        const float CardSpin = 1.3f, CardTurns = 3f;
+        readonly SocketRow _sockets;
         readonly Button _equip, _look;
         SimWorld _world;
-        bool _hover;
+        bool _hover, _swing;
+        string _iconKey;
+        Sprite _flat;
 
         void Equip()
         {
             if (_world == null || _shown == null || !_world.EquipFromBag(_shown.Uid)) return;
-            _verdict.text = "<color=#9fd28a>착용했습니다</color>";
+            _verdict.text = "<color=#9fd28a>장착함</color>";
             _equip.gameObject.SetActive(false);
             OnEquipped?.Invoke();
         }
@@ -102,6 +119,9 @@ namespace Lanternkeeper.View
         float _flashT = -1f;
 
         /// <summary>Takes this tick's drops; a legendary or unique gets a card once its shaft has stood a moment.</summary>
+        /// <summary>A card is up (or just covered); the first tips wait for it.</summary>
+        public bool Showing => _shown != null;
+
         public void OnTick(List<SimEvent> events)
         {
             foreach (var ev in events)
@@ -109,9 +129,34 @@ namespace Lanternkeeper.View
                     _queue.Enqueue((ev.Item, Time.unscaledTime + Delay));
         }
 
-        public void Render(SimWorld world, bool hidden)
+        /// <summary>Seconds this card has been on screen uncovered (<see cref="ModalOrder.RevealGivesWay"/>).</summary>
+        float _seen;
+
+        /// <summary>Gone at once and for good: the × , a read card under a window, the town.</summary>
+        void End()
+        {
+            _shown = null;
+            _hover = false;
+            _card.gameObject.SetActive(false);
+            _flashT = -1f;
+            _flash.enabled = false;
+            DamageNumbers.Blocked = Rect.zero;
+        }
+
+        /// <param name="hidden">A window, a screen or the augment deal covers the slot.</param>
+        /// <param name="bannerShowing">The top banner's line holds the slot: a card not yet up waits its turn (critique 11 P0-2).</param>
+        /// <param name="inTown">Critique 11 P0-1: the town has its return card, which lists the trip's finds: cards still to
+        /// come fold into it, and one on screen goes.</param>
+        /// <param name="bossBottom">Screen y (px from the bottom) of the boss bar's foot while one is up, else -1: the card starts under it (critique 14 14).</param>
+        public void Render(SimWorld world, bool hidden, bool bannerShowing = false, bool inTown = false, float bossBottom = -1f)
         {
             float dt = Time.unscaledDeltaTime;
+            if (inTown)
+            {
+                _queue.Clear();
+                if (_shown != null || _card.gameObject.activeSelf) End();
+                return;
+            }
             if (_flashT >= 0f)
             {
                 _flashT += dt;
@@ -122,29 +167,60 @@ namespace Lanternkeeper.View
             if (_shown == null)
             {
                 // A card waits while a window is open (it would cover the window's head) and shows when the view is clear.
-                if (hidden || _queue.Count == 0 || _queue.Peek().at > Time.unscaledTime) { _card.gameObject.SetActive(false); return; }
+                if (ModalOrder.RevealWaits(hidden, bannerShowing) || _queue.Count == 0 || _queue.Peek().at > Time.unscaledTime) { _card.gameObject.SetActive(false); return; }
                 Show(world, _queue.Dequeue().item);
+                _seen = 0f;
             }
-            if (!(_hover && _t > In && _t < In + Hold)) _t += dt;
+            // Read, then covered: done (critique 11 P0-2 — it came back with its flash every time a window closed).
+            if (ModalOrder.RevealGivesWay(hidden, _seen)) { End(); return; }
+            if (!hidden) _seen += dt;
+            // Covered before it was read (a window, or the augment deal above it): it keeps its place and its time stands still.
+            if (!(_hover && _t > In && _t < In + Hold)) _t = ModalOrder.Advance(_t, dt, hidden);
+            // How long it stays, as a draining edge along its foot (it stops while the pointer reads the card).
+            float left = _t < In ? 1f : Mathf.Clamp01(1f - (_t - In) / Hold);
+            _edgeBottom.rectTransform.sizeDelta = new Vector2(Mathf.Round(W * left), 2f);
             float a = _t < In ? _t / In : _t < In + Hold ? 1f : 1f - (_t - In - Hold) / Out;
             // The sweep: once across, 0.15–0.75 s; the name and the item pop with it.
             float sweep = Mathf.Clamp01((_t - 0.15f) / 0.6f);
             _shine.rectTransform.anchoredPosition = new Vector2(Mathf.Lerp(-60f, W + 20f, sweep), 0f);
             _shine.color = new Color(1f, 0.95f, 0.8f, sweep > 0f && sweep < 1f ? 0.35f : 0f);
             float pop = _t < 0.12f ? Mathf.Lerp(0.6f, 1.15f, _t / 0.12f) : _t < 0.3f ? Mathf.Lerp(1.15f, 1f, (_t - 0.12f) / 0.18f) : 1f;
-            _icon.rectTransform.localScale = new Vector3(pop, pop, 1f);
+            float during = _t < CardSpin ? Mathf.Sin(Mathf.PI * _t / CardSpin) : 0f;
+            if (_t < CardSpin)
+            {
+                float k = _t / CardSpin;
+                float face = Mathf.Cos(CardTurns * 360f * (1f - (1f - k) * (1f - k) * (1f - k)) * Mathf.Deg2Rad);
+                float grow = pop * (1f + 0.25f * during);
+                _icon.sprite = (_swing ? DropView.SwingFrame(_ui.Catalog, _iconKey, 0f) : null) ?? _flat; // the rock's middle frame: the same size it settles at
+                _icon.rectTransform.localScale = new Vector3(face * grow, grow, 1f);
+                float lit = face < 0f ? 0.55f : 1f; // its back reads darker
+                _icon.color = new Color(lit, lit, lit, 1f);
+            }
+            else
+            {
+                _icon.rectTransform.localScale = new Vector3(pop, pop, 1f);
+                _icon.color = Color.white;
+                if (_swing) _icon.sprite = DropView.SwingFrame(_ui.Catalog, _iconKey, _t - CardSpin) ?? _icon.sprite; // SS-4: it rocks in the card too
+            }
+            var rc = ItemStyle.Color(_shown.Rarity);
+            _rays.color = new Color(rc.r, rc.g, rc.b, 0.22f + 0.55f * during);
+            _rays.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -_t * (25f + 140f * during));
+            float rs = 0.85f + 0.35f * during;
+            _rays.rectTransform.localScale = new Vector3(rs, rs, 1f);
             float namePop = _t < 0.25f ? Mathf.Lerp(1.2f, 1f, _t / 0.25f) : 1f;
             _name.rectTransform.localScale = new Vector3(namePop, namePop, 1f);
             if (a <= 0f && _t > In) { _shown = null; _card.gameObject.SetActive(false); DamageNumbers.Blocked = Rect.zero; return; }
             // Keep the numbers off the card: its screen area, from the top-centre anchor (W × card height in UI pixels).
             var size = _ui.Size;
-            float hw = (W / 2f + 12f) / size.x, top = (96f - 8f) / size.y, bottom = (96f + _card.sizeDelta.y + 8f) / size.y;
+            // The boss bar's label and bar sit at 96 px from the top on a wide screen: the card steps under its foot with a gap.
+            float topY = bossBottom > 0f ? Mathf.Max(96f, Mathf.Ceil((Screen.height - bossBottom) / Mathf.Max(0.01f, _ui.Scale)) + 16f) : 96f;
+            float hw = (W / 2f + 12f) / size.x, top = (topY - 8f) / size.y, bottom = (topY + _card.sizeDelta.y + 8f) / size.y;
             DamageNumbers.Blocked = hidden ? Rect.zero : new Rect(0.5f - hw, 1f - bottom, hw * 2f, bottom - top);
             _group.alpha = hidden ? 0f : Mathf.Clamp01(a);
             _group.blocksRaycasts = !hidden;
             // It rises a few pixels as it comes in, and the light behind the item breathes.
             float rise = _t < In ? (1f - _t / In) * 10f : 0f;
-            _card.anchoredPosition = new Vector2(0f, -96f - rise);
+            _card.anchoredPosition = new Vector2(0f, -topY - rise);
             var c = ItemStyle.Color(_shown.Rarity);
             _glow.color = new Color(c.r, c.g, c.b, 0.35f + 0.12f * Mathf.Sin(_t * 3f));
         }
@@ -163,21 +239,31 @@ namespace Lanternkeeper.View
             OnShown?.Invoke(it);
             var c = ItemStyle.Color(it.Rarity);
             _edgeTop.color = _edgeBottom.color = new Color(c.r, c.g, c.b, 0.9f);
-            _icon.sprite = _ui.Catalog.Get(ItemStyle.Icon(it));
-            bool unique = it.Rarity == Rarity.Unique;
+            _iconKey = ItemStyle.Icon(it);
+            _icon.sprite = _flat = _ui.Catalog.Get(_iconKey);
+            // A baked swing frame is 40 px square (bake.py FRAME): ×2 fills the 80 px well; the flat icon keeps 32 px at ×2.
+            _swing = DropView.SwingFrame(_ui.Catalog, _iconKey, 0f) != null;
+            // 12-02: pivoted on the well's middle, so it pops and spins about its own centre.
+            _icon.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            _icon.rectTransform.anchoredPosition = new Vector2(58f, -66f);
+            _icon.rectTransform.sizeDelta = _swing ? new Vector2(80f, 80f) : new Vector2(64f, 64f);
+            _sockets.Show(it);
+            bool unique = it.Rarity == Rarity.Unique || it.Rarity == Rarity.Mythic;
             bool first = unique && FirstFind(it.Name);
-            _kind.text = "<color=" + ItemStyle.Hex(it.Rarity) + ">" + (unique ? "고유 발견" : "전설 발견") + "</color>"
-                + (first ? "  <color=#ffe7a0>· 처음 발견!</color>" : "") + (it.GreaterCount > 0 ? "  <color=#ffd24d>" + new string('★', it.GreaterCount) + " 대옵션</color>" : "");
+            _kind.text = $"<color={ItemStyle.Hex(it.Rarity)}>{ItemStyle.RarityName(it.Rarity)} 발견</color>"
+                + (first ? "  <color=#ffe7a0>· 최초 발견!</color>" : "") + (it.GreaterCount > 0 ? $"  <color=#ffd24d>{new string('★', it.GreaterCount)} 대옵션</color>" : "");
             _name.text = it.Name;
             _name.color = c;
             var b = ItemData.Base(it.BaseId);
-            _base.text = (b != null ? b.Name + " · " : "") + "아이템 레벨 " + it.Ilvl;
+            _base.text = b != null ? $"{b.Name} · 아이템 레벨 {it.Ilvl}" : $"아이템 레벨 {it.Ilvl}";
             var ess = string.IsNullOrEmpty(it.EssenceId) ? null : ItemData.Essence(it.EssenceId);
-            _power.text = ess != null ? (unique ? "고유 효과: " : "전설 효과: ") + ess.Text : "";
+            _power.text = ess == null ? "" : unique ? $"고유 효과: {ess.Text}" : it.Rarity == Rarity.Relic ? $"전설 효과: {ess.Text} (수치 ×1.5)" : $"전설 효과: {ess.Text}";
+            var my = string.IsNullOrEmpty(it.MythicEssenceId) ? null : ItemData.Essence(it.MythicEssenceId);
+            if (my != null) _power.text += $"\n<color={ItemStyle.Hex(Rarity.Mythic)}>신화 효과:</color> {my.Text}";
             // A unique's lore line under its name's facts, as D2 told it (11-24 UniqueDef.Flavor).
             var u = unique && !string.IsNullOrEmpty(it.UniqueId) ? ItemData.Unique(it.UniqueId) : null;
             bool lore = u != null && !string.IsNullOrEmpty(u.Flavor);
-            if (lore) _base.text += "\n<color=#9a8a6a>“" + u.Flavor + "”</color>";
+            if (lore) _base.text += $"\n<color=#9a8a6a>“{u.Flavor}”</color>";
             float extra = lore ? 17f : 0f; // the lore line pushes the power and the verdict down, the card grows
             _power.rectTransform.anchoredPosition = new Vector2(112f, -(76f + extra));
             _verdict.rectTransform.anchoredPosition = new Vector2(112f, -(H - 56f + extra));
@@ -197,31 +283,34 @@ namespace Lanternkeeper.View
         static string Verdict(SimWorld world, Item it)
         {
             var h = world.Hero;
-            foreach (var worn in h.Gear.Spots) if (worn == it) return "<color=#9fd28a>바로 착용했습니다</color>";
-            if (!world.Bag.Items.Contains(it)) return "<color=#8a8178>가방이 가득 차 잿 파편이 되었습니다</color>";
+            foreach (var worn in h.Gear.Spots) if (worn == it) return "<color=#9fd28a>즉시 장착함</color>";
+            if (!world.Bag.Items.Contains(it)) return "<color=#8a8178>가방이 가득 차 잿 파편으로 변환됨</color>";
             var cmp = HeroStats.Compare(h, it);
             float pct = (cmp.Power - 1f) * 100f;
             switch (cmp.Arrow)
             {
-                case GearArrow.BigUp: case GearArrow.Up: return "<color=#5BD66B>▲ 전투력 +" + pct.ToString("0") + "%</color>  <color=#8a8178>공격 " + Signed(cmp.Offence) + " · 생존 " + Signed(cmp.Survival) + "</color>";
+                case GearArrow.BigUp: case GearArrow.Up: return $"<color=#5BD66B>▲ 전투력 +{pct.ToString("0")}%</color>  <color=#8a8178>공격 {Signed(cmp.Offence)} · 생존 {Signed(cmp.Survival)}</color>";
                 // A find is never shown as a loss on its card (critique 8: "−23%" made the best find read as junk).
-                case GearArrow.Trade: return "<color=#FFD24D>⇄ 지금 장비와 다른 방향</color>  <color=#8a8178>가방에서 비교해 보세요</color>";
-                case GearArrow.Locked: return "<color=#8a8178>" + (HeroStats.FitsClass(it, h.ClassId) ? "요구 레벨 " + it.ReqLevel : "다른 직업 전용") + " · 가방에 보관했습니다</color>";
-                default: return "<color=#8a8178>지금 장비가 더 낫습니다 · 가방에 보관했습니다</color>";
+                case GearArrow.Trade: return "<color=#FFD24D>⇄ 현재 장비와 다른 성향</color>  <color=#8a8178>가방에서 비교해 보세요</color>";
+                case GearArrow.Locked: return HeroStats.FitsClass(it, h.ClassId) ? $"<color=#8a8178>요구 레벨 {it.ReqLevel} · 가방에 보관함</color>" : "<color=#8a8178>다른 직업 전용 · 가방에 보관함</color>";
+                default: return "<color=#8a8178>현재 장비가 더 우수함 · 가방에 보관함</color>";
             }
         }
 
         static string Signed(float ratio) { float v = (ratio - 1f) * 100f; return (v >= 0f ? "+" : "−") + Mathf.Abs(v).ToString("0") + "%"; }
 
         /// <summary>True the first time this unique is ever found on this machine (kept per player, not per character).</summary>
+        static readonly HashSet<string> _freshSeen = new HashSet<string>();
+
         static bool FirstFind(string name)
         {
+            if (GameBootstrap.FreshLaunch) return _freshSeen.Add(name); // -freshstart: this session's finds only
             try
             {
                 string seen = PlayerPrefs.GetString("uniques_seen", "");
                 string key = "|" + name + "|";
                 if (seen.Contains(key)) return false;
-                PlayerPrefs.SetString("uniques_seen", (seen.Length == 0 ? "|" : seen) + name + "|");
+                if (!GameBootstrap.NoSaves) PlayerPrefs.SetString("uniques_seen", (seen.Length == 0 ? "|" : seen) + name + "|"); // NoSaves writes nothing
                 return true;
             }
             catch { return false; }

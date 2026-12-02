@@ -85,6 +85,15 @@ namespace Lanternkeeper.View
             _speed2 = a.s2;
         }
 
+        /// <summary>11-25 악몽 던전 (after SetAct): a thick, slow, ash-and-blood haze over whichever act the floor wears.</summary>
+        public void SetNightmare()
+        {
+            var c = Color.Lerp(_color, Hex(0x4A1C2C), 0.7f);
+            _color = new Color(c.r, c.g, c.b, 0.09f); // per layer (0.18 together: about twice an act's)
+            _speed1 *= 0.6f;
+            _speed2 *= 0.6f;
+        }
+
         /// <summary>Covers the view around <paramref name="center"/>; each layer slides by its drift, wrapped to one tile.</summary>
         public void Update(Vector3 center, Vector2 viewSize, float time)
         {

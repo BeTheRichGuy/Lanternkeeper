@@ -10,11 +10,11 @@ namespace Lanternkeeper.Sim
         public Stance Stance = Stance.Balanced;
         bool _resting;
 
-        public static string StanceName(Stance s) => s == Stance.Charge ? "맹공" : s == Stance.Careful ? "신중" : "균형";
-
-        /// <summary>돌격 hits harder and takes more; 신중 the other way round.</summary>
-        float StanceDamageMul => Stance == Stance.Charge ? 1.12f : Stance == Stance.Careful ? 0.92f : 1f;
-        float StanceTakenMul => Stance == Stance.Charge ? 1.12f : Stance == Stance.Careful ? 0.88f : 1f;
+        /// <summary>
+        /// 11-24 P2-28 (재기획 §8): a stance changes only how the hero behaves between packs, never damage dealt or taken
+        /// (돌격 was ±12%, 신중 −8% / −12%); the charge stance is called 돌격 everywhere.
+        /// </summary>
+        public static string StanceName(Stance s) => s == Stance.Charge ? "돌격" : s == Stance.Careful ? "신중" : "균형";
 
         /// <summary>
         /// Between packs, a hero low on life waits to recover (out-of-combat regen is 5%/s) before the next room:

@@ -41,6 +41,62 @@ namespace Lanternkeeper.Tests
             Assert.That(w.FirstLegendaryGiven, Is.True);
         }
 
+        /// <summary>GDD §8.1·§11.4: the act II boss promises the first unique; once one has come the promise is spent.</summary>
+        [Test]
+        public void The_act_II_boss_guarantees_the_first_unique_once()
+        {
+            var w = new SimWorld(42) { HeroBrainEnabled = false, EnemyBrainEnabled = false };
+            w.Hero.Level = 22;
+            HeroStats.Recompute(w.Hero);
+            w.FirstLegendaryGiven = true;
+            w.GoToFloor(SimWorld.ActLength + SimWorld.ActBossFloorInAct);
+            Assert.That(w.FirstUniqueGiven, Is.False);
+            var boss = w.Enemies.Single(e => e.Boss);
+            w.Events.Clear();
+            w.ApplyHit(boss, 1e12f, Element.None);
+            var first = w.Events.First(ev => ev.Type == SimEventType.Drop).Item;
+            Assert.That(first.Rarity, Is.EqualTo(Rarity.Unique), "the boss's first drop");
+            Assert.That(w.FirstUniqueGiven, Is.True);
+
+            var again = new SimWorld(43) { HeroBrainEnabled = false, EnemyBrainEnabled = false };
+            again.Hero.Level = 22;
+            HeroStats.Recompute(again.Hero);
+            again.FirstLegendaryGiven = true;
+            again.FirstUniqueGiven = true;
+            again.GoToFloor(SimWorld.ActLength + SimWorld.ActBossFloorInAct);
+            again.Events.Clear();
+            again.ApplyHit(again.Enemies.Single(e => e.Boss), 1e12f, Element.None);
+            Assert.That(again.Events.First(ev => ev.Type == SimEventType.Drop).Item.Rarity, Is.EqualTo(Rarity.Legendary), "spent: a legendary again");
+        }
+
+        [Test]
+        public void The_act_I_boss_does_not_spend_the_first_unique()
+        {
+            var w = new SimWorld(44) { HeroBrainEnabled = false, EnemyBrainEnabled = false };
+            w.Hero.Level = 10;
+            HeroStats.Recompute(w.Hero);
+            w.FirstLegendaryGiven = true;
+            w.GoToFloor(SimWorld.ActBossFloorInAct);
+            w.Events.Clear();
+            w.ApplyHit(w.Enemies.Single(e => e.Boss), 1e12f, Element.None);
+            Assert.That(w.Events.First(ev => ev.Type == SimEventType.Drop).Item.Rarity, Is.EqualTo(Rarity.Legendary));
+            Assert.That(w.FirstUniqueGiven, Is.False);
+        }
+
+        /// <summary>11-25 ilvl fix: the promised first legendary on the first floor (area level 1) rolls at the hero's level.</summary>
+        [Test]
+        public void First_legendary_rolls_at_the_heros_level_not_the_first_floors()
+        {
+            var w = EmptyWorld();
+            w.Hero.Level = 14;
+            HeroStats.Recompute(w.Hero);
+            Assert.That(w.AreaLevel, Is.EqualTo(1), "the first floor");
+            var item = w.DropItem(new Vec2(50f, 50f), Rarity.Common);
+            Assert.That(item.Rarity, Is.EqualTo(Rarity.Legendary));
+            Assert.That(item.Ilvl, Is.EqualTo(w.Hero.IntegratedLevel));
+            Assert.That(item.ReqLevel, Is.LessThanOrEqualTo(w.Hero.IntegratedLevel), "still wearable");
+        }
+
         /// <summary>희승 11-22: 직업 전용 장비, 내 직업 것만 — a hunter finds bows and hunter gear (and shared jewellery), never a sword.</summary>
         [Test]
         public void Drops_are_only_for_the_heros_class()

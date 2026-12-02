@@ -49,7 +49,10 @@ namespace Lanternkeeper.Sim
                 case Stat.AttackSpeedPct: case Stat.MoveSpeedPct: return melee;
                 case Stat.AreaPct: case Stat.RangePct: case Stat.ProjectileCount: return !melee || s == Stat.AreaPct;
                 case Stat.DamagePct: case Stat.CritChancePct: case Stat.CritDamagePct: case Stat.ResonancePct: case Stat.CooldownPct: return true;
-                default: return false;
+                default:
+                    // P2-25: a line tagged for classes fits those classes.
+                    var def = ItemData.Affix(s);
+                    return def != null && def.Classes != null && def.Fits(classId);
             }
         }
 
@@ -62,6 +65,13 @@ namespace Lanternkeeper.Sim
             foreach (var r in Rules(preset, custom)) if (r.Matches(item, classId)) return r.Action;
             return LootAction.Keep; // 직접 with no rule that matches keeps the piece
         }
+
+        /// <summary>
+        /// P2-21: whether the chosen 루트 필터 sends this drop to ash on top of the 자동 분해 step. 초보 (keeps all) and 보통
+        /// (commons go, which is the step's own default) add nothing, so the default world drops exactly as before.
+        /// </summary>
+        public static bool PresetSalvages(FilterPreset preset, Item item, string classId, IList<LootRule> custom) =>
+            preset != FilterPreset.Beginner && preset != FilterPreset.Normal && Decide(preset, item, classId, custom) == LootAction.Salvage;
 
         /// <summary>Rules a new 직접 list starts from: 보통's.</summary>
         public static List<LootRule> StarterRules() => new List<LootRule>(Presets[(int)FilterPreset.Normal]);
@@ -108,6 +118,10 @@ namespace Lanternkeeper.Sim
 
         /// <summary>Ash shards from salvage (GDD §9 분해): grows with rarity and item level.</summary>
         public static int SalvageValue(Item item) => (1 + (int)item.Rarity * 3) * (1 + item.Ilvl / 10);
+
+        /// <summary>11-25 신화 조각 from salvaging (1125_endgame_gear.md §2): a relic 1 (3 with a ★ line), a mythic 5; nothing else.</summary>
+        public static int ShardValue(Item item) =>
+            item == null ? 0 : item.Rarity == Rarity.Mythic ? 5 : item.Rarity == Rarity.Relic ? (item.GreaterCount > 0 ? 3 : 1) : 0;
     }
 
     /// <summary>
@@ -121,6 +135,15 @@ namespace Lanternkeeper.Sim
         public int AshShards;
         /// <summary>등불 기름 (GDD §6.2 기름 샘, §14 야영지 비용).</summary>
         public int LanternOil;
+        /// <summary>11-25 신화 조각: salvaged relics and mythics; the altar makes a mythic of the player's choice from them.</summary>
+        public int MythicShards;
+
+        /// <summary>What breaking one piece pays: ash, and shards for a relic or a mythic.</summary>
+        public void PaySalvage(Item it)
+        {
+            AshShards += LootFilter.SalvageValue(it);
+            MythicShards += LootFilter.ShardValue(it);
+        }
         /// <summary>Loose runes by <see cref="Rune"/> value, waiting for a socket.</summary>
         public readonly int[] RuneCounts = new int[Runes.Count];
 
@@ -151,12 +174,12 @@ namespace Lanternkeeper.Sim
             worst ??= fallback; // all locked: the new piece goes
             if (worst == null) return null;
             Items.Remove(worst);
-            AshShards += LootFilter.SalvageValue(worst);
+            PaySalvage(worst);
             return worst;
         }
 
-        /// <summary>Uniques outweigh everything, then rarity, ★ lines, runeword sockets and item level.</summary>
-        static float Weight(Item it) => (it.Rarity == Rarity.Unique ? 10000 : 0) + (int)it.Rarity * 1000 + it.GreaterCount * 600 + (it.Sockets >= 2 ? 300 : 0) + it.Ilvl;
+        /// <summary>Uniques and up (relic, mythic) outweigh everything, then rarity, ★ lines, runeword sockets and item level.</summary>
+        static float Weight(Item it) => (it.Rarity >= Rarity.Unique ? 10000 : 0) + (int)it.Rarity * 1000 + it.GreaterCount * 600 + (it.Sockets >= 2 ? 300 : 0) + it.Ilvl;
     }
 
     /// <summary>GDD §11.4 drop counts.</summary>

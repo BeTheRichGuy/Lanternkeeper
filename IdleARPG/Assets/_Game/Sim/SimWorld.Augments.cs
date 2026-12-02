@@ -27,7 +27,7 @@ namespace Lanternkeeper.Sim
         {
             if (Hero.AugOffer == null)
             {
-                if (Hero.Augments.Count < Augments.SlotsAt(Hero.Level) && Time >= _nextDealAt) DealAugments();
+                if (Hero.Augments.Count < Augments.SlotsAt(Hero.Level, Hero.IntegratedLevel) && Time >= _nextDealAt) DealAugments();
                 return;
             }
             if (AutoPickAugments && !AugmentWaitsForPlayer(Hero) && Time - Hero.AugOfferAt >= Augments.AutoPickSeconds)
@@ -133,6 +133,13 @@ namespace Lanternkeeper.Sim
                 RefreshRing();
                 return;
             }
+            int best = BestPresetFor(b);
+            if (best >= 0) SetPreset(best);
+        }
+
+        /// <summary>The recommended set that draws most on branch <paramref name="b"/> (−1: none does).</summary>
+        int BestPresetFor(int b)
+        {
             var t = SkillTree.For(Hero.ClassId);
             var presets = SkillBook.PresetsFor(Hero.ClassId);
             int best = -1, bestN = 0;
@@ -142,7 +149,37 @@ namespace Lanternkeeper.Sim
                 foreach (var id in presets[p].Ring) { var node = t.Get("s:" + id); if (node != null && node.Branch == b) n++; }
                 if (n > bestN) { bestN = n; best = p; }
             }
-            if (best >= 0) SetPreset(best);
+            return best;
+        }
+
+        /// <summary>
+        /// critique 10 P0-3: how many skills in the ring a pick of <paramref name="a"/> would swap for others (0: it turns
+        /// nothing), so the card says the real number instead of "지금 스킬 4개" to a hero with one.
+        /// </summary>
+        public int SkillsChangedBy(AugmentDef a)
+        {
+            if (a == null || a.Branch < 0 || a.Branch == BranchInUse() || !Hero.AugSwitchSets || !Hero.TreeAuto) return 0;
+            int level = Hero.IntegratedLevel;
+            var next = new HashSet<string>();
+            if (HasBranchSet(a.Branch))
+            {
+                for (int i = 0; i < SkillBook.SlotsAt(level); i++)
+                {
+                    var def = SkillBook.Get(Hero.BranchSets[a.Branch * 4 + i]);
+                    if (def != null && def.Unlock <= level) next.Add(def.BaseId);
+                }
+            }
+            else
+            {
+                int p = BestPresetFor(a.Branch);
+                if (p < 0) return 0;
+                foreach (var s in SkillBook.BuildRing(Hero.ClassId, p, level, null).Slots) if (s != null) next.Add(s.BaseId);
+            }
+            var now = new HashSet<string>();
+            foreach (var s in Hero.Ring.Slots) if (s != null) now.Add(s.BaseId);
+            int changed = 0;
+            foreach (var id in next) if (!now.Contains(id)) changed++;
+            return changed;
         }
 
         // ---------- in combat ----------

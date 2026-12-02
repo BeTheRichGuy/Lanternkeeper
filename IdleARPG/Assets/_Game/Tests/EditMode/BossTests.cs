@@ -117,6 +117,57 @@ namespace Lanternkeeper.Tests
             Assert.That(warns, Is.EqualTo(3));
         }
 
+        /// <summary>A walkable spot <paramref name="dist"/> from <paramref name="from"/> in plain sight of it.</summary>
+        static Vec2 Spot(SimWorld w, Vec2 from, float dist)
+        {
+            for (int k = 0; k < 16; k++)
+            {
+                float a = k * (float)System.Math.PI / 8f;
+                var p = from + new Vec2((float)System.Math.Cos(a), (float)System.Math.Sin(a)) * dist;
+                if (w.Floor.IsWalkable(p) && Pathfinder.ClearLine(w.Floor, from, p)) return p;
+            }
+            Assert.Fail("no open spot around the boss");
+            return from;
+        }
+
+        // 11-25 보스 대 원거리 (docs/design/1125_boss_balance.md)
+        [Test]
+        public void Boss_that_cannot_reach_the_hero_rushes_after_its_wait_and_lands_on_the_drawn_spot()
+        {
+            var (w, boss) = Arena(SimWorld.ActBossFloorInAct, Stance.Careful);
+            w.HeroBrainEnabled = false;
+            boss.Stats.MoveSpeed = 0f;              // it cannot walk: only the rush closes the gap
+            boss.NextSlam = boss.NextSpecial = 1e9; // and no slam lands to reset its wait
+            w.Hero.Pos = Spot(w, boss.Pos, 4.5f);
+            var target = w.Hero.Pos;
+            int cast = -1;
+            string name = null;
+            for (int i = 0; i < 200 && cast < 0; i++)
+            {
+                w.Tick();
+                foreach (var ev in w.Events)
+                    if (ev.Type == SimEventType.BossCast && ev.SkillId == "boss_rush") { cast = i; name = ev.Text; }
+            }
+            int wait = (int)System.Math.Round(boss.Def.GapEvery / SimWorld.Dt);
+            Assert.That(cast, Is.InRange(wait - 3, wait + 3), "rushes after GapEvery seconds without a blow");
+            Assert.That(name, Is.EqualTo(boss.Def.GapName));
+            for (int i = 0; i < (int)System.Math.Round(SimWorld.GapWindup / SimWorld.Dt) + 1; i++) w.Tick();
+            Assert.That(Vec2.Dist(boss.Pos, target), Is.LessThan(0.3f), "arrives where it was drawn");
+        }
+
+        [Test]
+        public void Floor_boss_keeps_a_share_of_the_heros_pace()
+        {
+            var (w, boss) = Arena(1, Stance.Careful);
+            w.HeroBrainEnabled = false;
+            w.Hero.Pos = Spot(w, boss.Pos, 2.2f);
+            var before = boss.Pos;
+            w.Tick();
+            float pace = w.Hero.Stats.MoveSpeed * boss.Def.ChaseHeroPct;
+            Assert.That(pace, Is.GreaterThan(boss.Stats.MoveSpeed), "the floor is above its own walk");
+            Assert.That(Vec2.Dist(before, boss.Pos) / SimWorld.Dt, Is.EqualTo(pace).Within(0.25f));
+        }
+
         [Test]
         public void Boss_casts_carry_the_technique_name()
         {

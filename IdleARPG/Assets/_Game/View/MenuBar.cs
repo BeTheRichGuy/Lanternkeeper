@@ -10,7 +10,7 @@ namespace Lanternkeeper.View
     {
         public static readonly (string label, string key)[] Buttons =
         {
-            ("소지품", "I"), ("스킬 배치", "R"), ("스킬 트리", "T"), ("야영지", "Y"), ("도감", "J"), ("기록", "U"), ("일지", "G"), ("설정", "Esc"), ("도움말", "H"),
+            ("가방", "I"), ("스킬 배치", "R"), ("스킬 트리", "T"), ("마을", "Y"), ("도감", "J"), ("기록", "U"), ("일지", "G"), ("설정", "Esc"), ("도움말", "H"),
         };
 
         readonly Transform _root;
@@ -50,7 +50,7 @@ namespace Lanternkeeper.View
                 tm.anchor = TextAnchor.MiddleCenter;
                 tm.richText = true;
                 tm.color = new Color(0.92f, 0.86f, 0.76f);
-                tm.text = Buttons[i].label + " <color=#8a8178>" + Buttons[i].key + "</color>";
+                tm.text = $"{Loc.T(Buttons[i].label)} <color=#8a8178>{Buttons[i].key}</color>";
                 go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
                 go.GetComponent<MeshRenderer>().sortingOrder = 32041;
                 _text[i] = tm;

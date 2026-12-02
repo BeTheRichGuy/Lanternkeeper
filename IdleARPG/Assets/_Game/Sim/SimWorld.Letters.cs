@@ -84,6 +84,16 @@ namespace Lanternkeeper.Sim
                        "그들 가운데 누구도 알지 못했다. 알았던 사람은 단 하나였다. 그는 말하지 않았다.\n\n" +
                        "가장 깊은 바닥에 부서진 등불이 놓여 있었다. 손잡이에 내 손자국이 남아 있었다. 여기가 바로 내가 쓰러진 곳이다.",
             },
+            // 12-01 (GDD §26.5): the nightmare's last tier, once for the account — the same end the story's last lines tell.
+            new LetterDef
+            {
+                Id = "swallower", Title = "다시 떼어 놓는 불", Hint = "가장 깊은 악몽의 끝에서 누군가 불씨를 삼키고 있다.",
+                Opens = w => w.NightmareRecord.FirstClears.Contains(Nightmare.MaxTier),
+                Text = "백 번째 어둠 밑바닥에서 그를 만났다. 등불을 품에 안고, 불씨를 삼킨 채 꺼진 별이 되려던 사람.\n\n" +
+                       "얼굴을 보는 순간 알았다. 분노도, 맹세도, 두려움도, 죄책감도 저 사람의 것이었다. 우리는 모두 저 사람이었다.\n\n" +
+                       "그가 쓰러지자 넷이 처음으로 같은 숨을 쉬었다. 한 사람으로 돌아갈 수 있을 것 같았다.\n\n" +
+                       "등불이 다시 타올랐고, 우리는 다시 넷이 되었다. 불은 하나로는 오래 타지 못한다. 그래서 나는 또 내려간다.",
+            },
             new LetterDef
             {
                 Id = "rebirth", Title = "잊힌 얼굴", Hint = "등불이 한 번 더 무언가를 태우려 한다.",
@@ -91,6 +101,42 @@ namespace Lanternkeeper.Sim
                 Text = "등불이 나를 다시 일으켰다. 몸은 가볍고, 손에는 힘이 남아 있다.\n\n" +
                        "그런데 이번엔 어머니의 얼굴이 기억나지 않는다. 목소리는 남아 있다. 저녁을 먹으라고 부르던 목소리.\n\n" +
                        "얼굴 없는 목소리를 품고, 나는 다시 내려간다.",
+            },
+            // 환생 독백 (gap audit P2-22): every rebirth the lantern drinks one more thing; the keeper notes what is gone.
+            new LetterDef
+            {
+                Id = "rebirth2", Title = "빈 목소리", Hint = "두 번째로 불이 꺼졌다 켜진다.",
+                Opens = w => w.Hero.Rebirths >= 2,
+                Text = "또 일어났다. 이번에는 어머니의 목소리마저 흐릿하다. 저녁을 먹으라던 말이 이제는 소리 없는 입 모양뿐이다.\n\n" +
+                       "대신 다른 것이 남았다. 손등에 닿던 국자의 온기. 김이 오르던 식탁의 모서리.\n\n" +
+                       "얼굴을 잃고, 목소리를 잃고, 따뜻함만 남았다. 등불은 이것만큼은 아직 마시지 않았다.\n\n" +
+                       "서둘러야 한다. 이것마저 사라지기 전에.",
+            },
+            new LetterDef
+            {
+                Id = "rebirth3", Title = "불리지 않는 이름", Hint = "세 번째 불씨는 이름을 묻는다.",
+                Opens = w => w.Hero.Rebirths >= 3,
+                Text = "마을 어귀에서 누가 나를 불렀다. 돌아보았지만 내 이름이 아니었다. 아니, 내 이름이었는지 모르겠다.\n\n" +
+                       "이름은 가장 먼저 떠나는 줄 알았다. 그런데 이번에야 갔다. 가장 오래 붙들고 있었던 모양이다.\n\n" +
+                       "이제 나를 부르는 건 등불뿐이다. 등불지기. 그것이면 충분하다고 말하려 했지만, 입이 떨어지지 않았다.",
+            },
+            new LetterDef
+            {
+                Id = "rebirth4", Title = "다시 걷는 길", Hint = "네 번째에는 길만 남는다.",
+                Opens = w => w.Hero.Rebirths >= 4,
+                Text = "집이 어느 쪽에 있었는지 떠올리려다 그만두었다. 이제는 아래로 내려가는 길만 선명하다.\n\n" +
+                       "불쌍하게 여기지 않기로 했다. 잃은 것을 세는 대신 아직 쥐고 있는 것을 센다. 칼자루. 등불. 발소리.\n\n" +
+                       "그리고 하나 더. 누군가를 기다리고 있었다는 느낌.\n\n" +
+                       "누구인지는 모르겠다. 그래도 그 사람은 내가 올라오기를 바랄 것이다.",
+            },
+            new LetterDef
+            {
+                Id = "rebirth5", Title = "마지막 한 줄", Hint = "다섯 번 태우고도 꺼지지 않는 것이 있다.",
+                Opens = w => w.Hero.Rebirths >= 5,
+                Text = "얼굴도, 목소리도, 이름도, 집도 다 태웠다. 그런데 이상하다. 가볍지가 않다.\n\n" +
+                       "등불이 마신 것은 기억이 아니었다. 기억을 붙잡던 손이었다. 손을 놓자 남은 것이 보인다.\n\n" +
+                       "석관 맨 아래, 지워진 한 줄이 있었다. 이제 알겠다. 그 줄은 처음부터 내가 쓸 자리였다.\n\n" +
+                       "나는 계속 내려간다. 잊으려고가 아니라, 마저 쓰려고.",
             },
             // GDD §26.2: each class carries one piece of the first lanternkeeper; its memory opens at the ultimate (Lv30).
             new LetterDef

@@ -3,6 +3,7 @@
     "rootNamespace": "Lanternkeeper.Tests",
     "references": [
         "Game.Sim",
+        "Game.Platform",
         "Game.View",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

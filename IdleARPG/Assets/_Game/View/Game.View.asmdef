@@ -3,6 +3,7 @@
     "rootNamespace": "Lanternkeeper.View",
     "references": [
         "Game.Sim",
+        "Game.Platform",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Universal.2D.Runtime",
         "Unity.RenderPipelines.Core.Runtime",

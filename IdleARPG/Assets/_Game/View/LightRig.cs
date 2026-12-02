@@ -110,6 +110,11 @@ namespace Lanternkeeper.View
         {
             var h = _halos[_nextHalo];
             if (h == null) return;
+            // One glow at a time on a spot (3400_bloom_before: all six halos lived on the nightmare pack, added light over
+            // the units): a new one waits until the last there is past its first half.
+            foreach (var o in _halos)
+                if (o != null && o.Sr.enabled && o.T < o.Life * 0.5f && ((Vector2)(o.Sr.transform.localPosition - world)).sqrMagnitude < o.R * o.R) return;
+            if (GameSettings.CalmFlash) strength *= 0.35f; // 설정: 번쩍임 줄이기 (XAG 118: less contrast)
             _nextHalo = (_nextHalo + 1) % _halos.Length;
             h.C = color; h.T = 0f; h.Life = life; h.A = strength; h.R = radius;
             h.Sr.transform.localPosition = world;
@@ -210,8 +215,21 @@ namespace Lanternkeeper.View
 
         // ---------- transient ----------
 
+        /// <summary>
+        /// The most flash light one spot may hold at once. 11-25 nightmare 25 capture (3400_bloom_before): all 24 flashes
+        /// lived on one pack, their light summed to 30-36, and the floor, the party and the warnings under it went white.
+        /// </summary>
+        const float StackCap = 2.2f;
+
         public void FlashAt(Vector3 world, Color color, float intensity, float radius, float life)
         {
+            if (GameSettings.CalmFlash) intensity *= 0.4f; // 설정: 번쩍임 줄이기
+            // Lights add: a new flash only gets what the live ones round its centre leave under the cap.
+            float lit = 0f;
+            foreach (var o in _flashes)
+                if (o.L.enabled && ((Vector2)(o.L.transform.localPosition - world)).sqrMagnitude < o.R * o.R) lit += o.L.intensity;
+            intensity = Mathf.Min(intensity, StackCap - lit);
+            if (intensity < 0.1f) return;
             var f = _flashes[_nextFlash];
             _nextFlash = (_nextFlash + 1) % _flashes.Length;
             f.T = 0f; f.Life = life; f.I = intensity; f.R = radius;
@@ -251,6 +269,32 @@ namespace Lanternkeeper.View
             _act = Mathf.Clamp(act, 0, ActLight.Length - 1);
         }
 
+        /// <summary>
+        /// 11-25 잿빛 마을: the one warm place (design §3 분위기) — a brighter, amber global light under the night sky; the
+        /// many lamps do the rest. The hero's lantern is gentler here: it is home, not a fight.
+        /// </summary>
+        public void SetNightmare(bool bossFloor)
+        {
+            // 11-25 악몽 던전: after SetAct — the floor's own ambient sinks to a dim bruise-red, so the lantern carries the
+            // fight and the edges of every room fall away into the dark; the boss floor is darker still.
+            float k = bossFloor ? 0.7f : 0.8f; // 0.5 / 0.62 left the floor black past the effects (capture 2700)
+            if (_ambient != null)
+            {
+                _ambient.color = Color.Lerp(_ambient.color, new Color(0.62f, 0.36f, 0.44f), 0.6f);
+                _ambient.intensity *= k;
+            }
+            _ambientBase *= k;
+            _lanternBase *= 1.08f;
+        }
+
+        public void SetTown()
+        {
+            if (_ambient != null) { _ambient.color = new Color(0.86f, 0.70f, 0.52f); _ambient.intensity = 0.55f; }
+            _ambientBase = 0.55f;
+            _lanternBase = 0.9f;
+            _act = 0;
+        }
+
         // ---------- 빛의 파도 · 막별 빛의 행동 · 빛 산란 (기술 개발 트랙 1, 희승 11-22) ----------
 
         sealed class WaveLight { public Light2D L; public Vector3 At; public float T, Life, R, I; }
@@ -270,6 +314,7 @@ namespace Lanternkeeper.View
         {
             var w = _waves[_nextWave];
             _nextWave = (_nextWave + 1) % _waves.Length;
+            if (GameSettings.CalmFlash) { intensity *= 0.5f; ambient *= 0.25f; } // 설정: 번쩍임 줄이기 (the whole map no longer blinks bright)
             w.At = world; w.T = 0f; w.Life = life; w.R = radius; w.I = intensity;
             w.L.color = color;
             w.L.intensity = intensity;

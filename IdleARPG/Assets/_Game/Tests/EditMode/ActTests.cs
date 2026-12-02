@@ -29,6 +29,45 @@ namespace Lanternkeeper.Tests
             Assert.That(w.FloorIndex, Is.EqualTo(4), "second death soon after: the zone before");
         }
 
+        // 11-25 물러나 키우기: the oathknight never dies, so a time rule steps it back as the second death would.
+        [Test]
+        public void A_floor_not_cleared_in_time_steps_back_a_zone_and_the_second_time_keeps_that_zone_closed_until_grown()
+        {
+            var w = new SimWorld(88) { HeroBrainEnabled = false, EnemyBrainEnabled = false };
+            int ticks = (int)(SimWorld.StuckFloorMinutes * 600);
+            int ClearAndGoOn(int floor)
+            {
+                w.GoToFloor(floor);
+                foreach (var r in w.Floor.Rooms) r.Cleared = true;
+                for (int t = 0; t < 40 && w.FloorIndex == floor; t++) w.Tick();
+                return w.FloorIndex;
+            }
+
+            w.GoToFloor(9); // zone 3, floor 2
+            for (int t = 0; t < ticks - 10; t++) w.Tick();
+            Assert.That(w.FloorIndex, Is.EqualTo(9), "not yet");
+            bool told = false;
+            for (int t = 0; t < 20 && !told; t++) { w.Tick(); told = w.Events.Any(e => e.Type == SimEventType.SteppedBack && (int)e.Value == 9 && e.Depth == 4); }
+            Assert.That(told, Is.True, "the hunt log is told");
+            Assert.That(w.FloorIndex, Is.EqualTo(4), "the zone before");
+            Assert.That(ClearAndGoOn(7), Is.EqualTo(8), "the first time: straight back to the wall");
+
+            for (int t = 0; t < ticks + 10 && w.FloorIndex == 8; t++) w.Tick();
+            Assert.That(w.FloorIndex, Is.EqualTo(4), "held up again in the same zone");
+            Assert.That(ClearAndGoOn(7), Is.EqualTo(4), "the second time the zone stays closed: round the zone below again");
+            w.Hero.Level += SimWorld.StuckHoldLevels;
+            Assert.That(ClearAndGoOn(7), Is.EqualTo(8), "grown: on into the zone again");
+        }
+
+        [Test]
+        public void A_locked_floor_is_never_stepped_back_from()
+        {
+            var w = new SimWorld(88) { HeroBrainEnabled = false, EnemyBrainEnabled = false, FloorLock = true };
+            w.GoToFloor(9);
+            for (int t = 0; t < SimWorld.StuckFloorMinutes * 600 + 50; t++) w.Tick();
+            Assert.That(w.FloorIndex, Is.EqualTo(9));
+        }
+
         // 희승: 모래 → 수풀 → 핏덩이 → 얼음 → 용암 → 심연, each act its own world and deeper is darker.
         [TestCase(0, "I", "Sand", "bronze_veiled_general", "sarcophagus_king")]
         [TestCase(1, "II", "Jungle", "antler_knight", "crowned_great_tree")]

@@ -33,7 +33,7 @@ namespace Lanternkeeper.Sim
             if (_whirl != null && Time >= Hero.WhirlUntil)
             {
                 // 전설 "폭발하는": the spin ends in a burst of embers.
-                if (Hero.Has("whirl_finale")) FireHeroBlast(Hero.Pos, 3f, 2f, Element.Ember, "cinder_echo_burst");
+                if (Hero.Has("whirl_finale")) FireHeroBlast(Hero.Pos, 3f, P("whirl_finale", 2f), Element.Ember, "cinder_echo_burst");
                 _whirl = null;
             }
             if (!Whirling || TickCount % 3 != 0) return;
@@ -97,8 +97,9 @@ namespace Lanternkeeper.Sim
                 case Element.Ember:
                 {
                     // 화상: stacks up, capped at 0.15 of the hero's damage a tick (1.5× damage a second).
-                    float per = dmg * BurnShare / 30f;
-                    e.BurnPerTick = Math.Min((e.BurnTicks > 0 ? e.BurnPerTick : 0f) + per, Hero.Stats.Damage * 0.15f);
+                    float dot = 1f + Hero.Derived.DotDamagePct; // P2-25 지속 피해 (cap rises with it)
+                    float per = dmg * BurnShare / 30f * dot;
+                    e.BurnPerTick = Math.Min((e.BurnTicks > 0 ? e.BurnPerTick : 0f) + per, Hero.Stats.Damage * 0.15f * dot);
                     e.BurnTicks = 30;
                     break;
                 }

@@ -30,6 +30,10 @@ namespace Lanternkeeper.View
                 // 11-24: unique was purple, which Korean players read as *below* orange (Lost Ark 영웅 < 전설; WoW epic <
                 // legendary). Diablo's own order ends in gold: 희귀 lemon yellow < 전설 orange < 고유 antique gold.
                 case Rarity.Unique: return new Color32(0xE0, 0xBC, 0x74, 0xFF);
+                // 11-25 엔드게임 장비 (1125_endgame_gear.md §1): 유물 violet, 신화 crimson — each also has its own frame
+                // (SlotView: 유물 a double edge, 신화 a pulsing one), so the colour is never the only cue.
+                case Rarity.Relic: return new Color32(0xB3, 0x6B, 0xFF, 0xFF);
+                case Rarity.Mythic: return new Color32(0xFF, 0x3B, 0x5C, 0xFF);
                 default: return new Color32(0xC8, 0xC8, 0xC0, 0xFF);
             }
         }
@@ -50,9 +54,37 @@ namespace Lanternkeeper.View
                 case Rarity.Rare: return "희귀";
                 case Rarity.Legendary: return "전설";
                 case Rarity.Unique: return "고유";
+                case Rarity.Relic: return "유물";
+                case Rarity.Mythic: return "신화";
                 default: return "일반";
             }
         }
+
+        // ---------- 11-25 룬 등급 (docs/design/1125_sockets_runes.md §1): its colour, always with its name or its ring shape ----------
+
+        /// <summary>1 일반 #C8C0B4 · 2 고급 #6FA8FF · 3 희귀 #F2D35B · 4 전설 #FF8A2E (the socket rings are drawn in the same four).</summary>
+        public static Color RuneGradeColor(int grade)
+        {
+            switch (grade)
+            {
+                case 2: return new Color32(0x6F, 0xA8, 0xFF, 0xFF);
+                case 3: return new Color32(0xF2, 0xD3, 0x5B, 0xFF);
+                case 4: return new Color32(0xFF, 0x8A, 0x2E, 0xFF);
+                default: return new Color32(0xC8, 0xC0, 0xB4, 0xFF);
+            }
+        }
+
+        public static string RuneGradeHex(int grade) => "#" + ColorUtility.ToHtmlStringRGB(RuneGradeColor(grade));
+
+        /// <summary>"등불" in its grade's colour.</summary>
+        public static string RuneName(Rune r) => "<color=" + RuneGradeHex(Runes.Grade(r)) + ">" + Runes.Name(r) + "</color>";
+
+        /// <summary>"고급" in its colour, with as many • as the ring has prongs (일반 none).</summary>
+        public static string RuneGradeTag(int grade) =>
+            "<color=" + RuneGradeHex(grade) + ">" + Runes.GradeName(grade) + (grade > 1 ? " " + new string('•', grade - 1) : "") + "</color>";
+
+        /// <summary>The 7 px glyph drawn inside a filled socket (art/pixellab/ui/rune_glyph_*, sockets_1125.lua).</summary>
+        public static string RuneGlyph(Rune r) => "ui/rune_glyph_" + r.ToString().ToLowerInvariant();
 
         public static string SpotName(EquipSpot s)
         {
@@ -75,6 +107,12 @@ namespace Lanternkeeper.View
         {
             // 11-24: a unique has its own picture (art/pixellab/icons/item_unique_<id>.png) once it is drawn.
             if (!string.IsNullOrEmpty(item.UniqueId) && HasSprite != null && HasSprite("icon/item_unique_" + item.UniqueId)) return "icon/item_unique_" + item.UniqueId;
+            // 11-25: a mythic wears its unique's picture recoloured (art/pixellab/tools_1125/mythic_icons.lua), else the unique's own.
+            if (item.Rarity == Rarity.Mythic && ItemData.Mythic(item.MythicId) is MythicDef m && HasSprite != null)
+            {
+                if (HasSprite("icon/item_mythic_" + m.Id)) return "icon/item_mythic_" + m.Id;
+                if (HasSprite("icon/item_unique_" + m.UniqueId)) return "icon/item_unique_" + m.UniqueId;
+            }
             string own = "icon/item_" + item.BaseId;
             return HasSprite != null && HasSprite(own) ? own : ItemData.Base(item.BaseId).Icon;
         }
@@ -105,11 +143,11 @@ namespace Lanternkeeper.View
         {
             switch (s)
             {
-                case Stat.EmberPct: return ("잿불", "#FF8A4A");
-                case Stat.FrostPct: return ("서리", "#8FD4FF");
-                case Stat.ShockPct: return ("전격", "#FFE36A");
-                case Stat.RotPct: return ("부패", "#9BD15A"); // SkillCard's element colours
-                case Stat.VoidPct: return ("공허", "#B78CFF");
+                case Stat.EmberPct: return ("화염", "#FF8A4A");
+                case Stat.FrostPct: return ("냉기", "#8FD4FF");
+                case Stat.ShockPct: return ("번개", "#FFE36A");
+                case Stat.RotPct: return ("독", "#9BD15A"); // SkillCard's element colours
+                case Stat.VoidPct: return ("암흑", "#B78CFF");
                 default: return null;
             }
         }
@@ -186,14 +224,16 @@ namespace Lanternkeeper.View
         public static string Verdict(GearCompare c, string effectName = "전설 효과")
         {
             bool trade = c.Arrow == GearArrow.Trade;
-            string head = trade ? "⇄ 교환 · 전투력" : c.Arrow == GearArrow.Same ? "═ 비슷함" : ArrowGlyph(c.Arrow) + " 전투력";
-            string s = "<color=" + ArrowHex(c.Arrow) + ">" + head + "</color>";
-            if (c.Arrow != GearArrow.Same) s += " " + Pct(c.Power);
-            string halves = "<color=" + BodyHex + ">공격</color> " + Pct(c.Offence) + " <color=" + SameHex + ">·</color> <color=" + BodyHex + ">생존</color> " + Pct(c.Survival);
+            string head = trade ? "⇄ 교환 · 전투력" : c.Arrow == GearArrow.Same ? "═ 비슷함" : $"{ArrowGlyph(c.Arrow)} 전투력";
+            string s = $"<color={ArrowHex(c.Arrow)}>{head}</color>";
+            if (c.Arrow != GearArrow.Same) s += $" {Pct(c.Power)}";
+            // 11-26 critique 12: the parts are set apart by wide spaces, not dots, and each part holds together (no-break
+            // spaces), so a wrapped line neither ends nor starts on a "·".
+            const string Nb = " ";
+            string halves = $"<color={BodyHex}>공격</color>{Nb}{Pct(c.Offence)}  <color={BodyHex}>생존</color>{Nb}{Pct(c.Survival)}";
             if (c.Essences != 0)
-                halves += " <color=" + SameHex + ">·</color> <color=" + BodyHex + ">" + effectName + "</color> <color=" + (c.Essences > 0 ? GainHex : LossHex) + ">"
-                    + (c.Essences > 0 ? "+" : "−") + Mathf.Abs(c.Essences) + "</color>";
-            return s + (trade ? "  (" + halves + ")" : "   " + halves);
+                halves += $"  <color={BodyHex}>{effectName.Replace(" ", Nb)}</color>{Nb}<color={(c.Essences > 0 ? GainHex : LossHex)}>{(c.Essences > 0 ? "+" : "−")}{Mathf.Abs(c.Essences)}</color>";
+            return trade ? $"{s}  ({halves})" : $"{s}   {halves}";
         }
     }
 }

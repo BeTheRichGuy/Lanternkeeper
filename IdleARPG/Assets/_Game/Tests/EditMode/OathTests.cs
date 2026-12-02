@@ -21,7 +21,10 @@ namespace Lanternkeeper.Tests
         public void Oathknight_gets_its_own_ring()
         {
             var w = new SimWorld(1, "oathknight");
-            Assert.That(w.Hero.Ring.Slots[0].Id, Is.EqualTo("blessed_hammer"));
+            // 11-24 F5: a new 서약기사 starts on 심판의 순환 (축복의 망치's order makes no forward resonance), its Lv1 slot
+            // the tree's starter 성화 오라.
+            Assert.That(w.Hero.Preset, Is.EqualTo(SkillBook.DefaultPreset("oathknight")));
+            Assert.That(w.Hero.Ring.Slots[0].Id, Is.EqualTo("hallowed_aura"));
             var r8 = SkillBook.BuildRing("oathknight", 0, 8, null);
             Assert.That(r8.Slots.Select(s => s.Id), Is.EqualTo(new[] { "blessed_hammer", "hallowed_aura", "heaven_spears", "judgment" }));
         }

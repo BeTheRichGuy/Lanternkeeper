@@ -40,14 +40,14 @@ namespace Lanternkeeper.View
         // for the cut-in: GameText's two sentences do not cut to a line. A skill not listed here simply has none.
         static readonly Dictionary<string, string> Lines = new Dictionary<string, string>
         {
-            { "forge_judgment", "일대를 태우고 공명을 채운다" },
-            { "undying_flame", "8초간 사망 연쇄가 약해지지 않는다" },
-            { "grand_judgment", "일대에 벼락을 내리고 공명을 채운다" },
-            { "sanctuary", "8초간 덜 맞고, 맞으면 되받아친다" },
-            { "thunderstorm", "8초간 벼락이 잇따라 떨어진다" },
-            { "hunt_time", "8초간 두 배로 빠르게 몰아친다" },
-            { "star_collapse", "일대를 무너뜨리고 공명을 채운다" },
-            { "eternal_moment", "6초간 고리가 쉬지 않고 돈다" },
+            { "forge_judgment", "일대를 불태우고 공명을 채웁니다" },
+            { "undying_flame", "8초간 사망 연쇄가 약해지지 않습니다" },
+            { "grand_judgment", "일대에 벼락을 내리고 공명을 채웁니다" },
+            { "sanctuary", "8초간 덜 맞고, 맞으면 반격합니다" },
+            { "thunderstorm", "8초간 벼락이 잇따라 떨어집니다" },
+            { "hunt_time", "8초간 두 배로 빠르게 몰아칩니다" },
+            { "star_collapse", "일대를 무너뜨리고 공명을 채웁니다" },
+            { "eternal_moment", "6초간 스킬이 쉬지 않고 돌아갑니다" },
         };
 
         readonly Transform _root;
@@ -193,18 +193,27 @@ namespace Lanternkeeper.View
             _hasIcon = _catalog.Has(icon);
             if (_hasIcon) _icon.sprite = _catalog.Get(icon);
             // Two or three syllables alone look lost in the band: set them wide, the way a title card does.
-            string name = skill.Name.Length <= 3 && skill.Name.IndexOf(' ') < 0 ? string.Join<char>(" ", skill.Name) : skill.Name;
+            string name = Loc.IsKorean && skill.Name.Length <= 3 && skill.Name.IndexOf(' ') < 0 ? string.Join<char>(" ", skill.Name) : Loc.T(skill.Name);
             for (int i = 0; i < 2; i++) _name[i].text = _shadow[i].text = name;
             _nameW = Advance(UiFont.Title, name, FontPx) + 1f;
             // What it does, in the full cut-in only (the plate stays a name).
             string line = null;
             _hasSub = _full && Lines.TryGetValue(skill.Id, out line);
+            if (_hasSub) line = Loc.T(line);
             _sub.text = _hasSub ? line : "";
             _subW = _hasSub ? Advance(UiFont.Body, line, SubPx) : 0f; // in its own pixels; Layout says how big one is
             // One accent besides ink, bone and gold: the skill's element (ember orange when it has none).
             _accent = skill.Elem == Element.None ? Ember : FxView.ElementColor(skill.Elem);
             _t = 0f;
             _root.gameObject.SetActive(true);
+        }
+
+        /// <summary>Ends a cut-in on the spot (the augment deal came up: its head line is not to be covered, critique 15).</summary>
+        public void Stop()
+        {
+            if (_t >= _life) return;
+            _t = _life;
+            _root.gameObject.SetActive(false);
         }
 
         static Color Dim(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, 1f);
@@ -239,8 +248,9 @@ namespace Lanternkeeper.View
             _t += realDt;
             if (_t >= _life) { _root.gameObject.SetActive(false); return; }
 
-            // Hard cuts between phases: line, (hot, cool,) lit, out. With the shake setting off there is no flash.
-            bool flare = _full && GameSettings.Shake;
+            // Hard cuts between phases: line, (hot, cool,) lit, out. With 번쩍임 줄이기 on there is no flash (P2-35: it hung
+            // on the shake switch before; a flash is not motion).
+            bool flare = _full && !GameSettings.CalmFlash;
             float tLit = flare ? 0.15f : 0.05f, tOut = _life - 0.15f;
             int phase = _t < 0.05f ? Line : _t < tLit ? (_t < 0.1f ? Hot : Cool) : _t < tOut ? Lit : Out;
             bool solid = phase != Line, shown = phase >= Lit;

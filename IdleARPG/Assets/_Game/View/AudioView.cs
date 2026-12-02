@@ -36,6 +36,24 @@ namespace Lanternkeeper.View
             Muted = Prefs("snd_muted", 0) == 1;
             MusicOn = Prefs("snd_music", 0) == 1; // GDD §18: music starts off
             Apply();
+            SystemSettings.SoundChanged = Apply; // 12-01: the 시스템 page's volume rows
+            UiKit.Sound = UiSfx; // every UiKit button and tab speaks through here (P2-23)
+        }
+
+        /// <summary>
+        /// The GUI's three steps and two specials (P2-23): hover is a 60 ms tick at a fifth of the click's weight, click
+        /// the muted knock, reward the warm chime. All go through Play, so mute and the SFX volume apply.
+        /// </summary>
+        void UiSfx(UiKit.UiSound s)
+        {
+            switch (s)
+            {
+                case UiKit.UiSound.Hover: Play("ui_hover", 0.06f, 0.2f); break;
+                case UiKit.UiSound.Click: Play("ui_click", 0.05f, 0.55f); break;
+                case UiKit.UiSound.Tab: Play("ui_tab", 0.05f, 0.5f); break;
+                case UiKit.UiSound.Error: Play("ui_error", 0.15f, 0.6f); break;
+                case UiKit.UiSound.Reward: Play("ui_reward", 0.2f, 0.85f); break;
+            }
         }
 
         static int Prefs(string key, int fallback)
@@ -57,11 +75,17 @@ namespace Lanternkeeper.View
         public void ToggleMute() { Muted = !Muted; PlayerPrefs.SetInt("snd_muted", Muted ? 1 : 0); Apply(); }
         public void ToggleMusic() { MusicOn = !MusicOn; PlayerPrefs.SetInt("snd_music", MusicOn ? 1 : 0); _act = -1; Apply(); }
 
+        bool _focused = true;
+
+        /// <summary>P2-36: the window lost or got back the focus; <see cref="SystemSettings.FocusAudio"/> says what sound does meanwhile.</summary>
+        public void SetFocused(bool focused) { _focused = focused; Apply(); }
+
         void Apply()
         {
-            AudioListener.volume = Muted ? 0f : 1f;
-            _music.volume = MusicVolume;
-            _ambient.volume = AmbientVolume;
+            if (_music == null) return; // its scene is gone (a reload's new AudioView takes over the settings' call)
+            AudioListener.volume = Muted ? 0f : SystemSettings.FocusGain(_focused, SystemSettings.FocusAudio) * SystemSettings.Volume(SystemSettings.Master);
+            _music.volume = MusicVolume * SystemSettings.Volume(SystemSettings.Music);
+            _ambient.volume = AmbientVolume * SystemSettings.Volume(SystemSettings.Effects); // the place's sound goes with the effects
             if (!MusicOn) _music.Stop();
         }
 
@@ -71,30 +95,36 @@ namespace Lanternkeeper.View
             return c;
         }
 
-        readonly Dictionary<AudioClip, float> _gain = new Dictionary<AudioClip, float>();
+        // 12-02: the effects are loudness-matched offline (tools/audio/sfx_pipeline.py: −16 LUFS momentary max, −1 dBTP,
+        // import-time normalize off), so the per-event volumes below mean what they say without a runtime measure.
 
-        /// <summary>
-        /// The effects arrive peak-normalised but their perceived loudness spans ~18 dB (RMS −11 to −29). Measure each
-        /// clip once and bring it to −18 dB RMS (gain 0.35–2.5) so the per-event volumes above mean what they say.
-        /// </summary>
-        float Loudness(AudioClip clip)
+        readonly Dictionary<string, AudioClip[]> _variants = new Dictionary<string, AudioClip[]>();
+
+        /// <summary>12-02: <c>id</c>, <c>id_2</c>, <c>id_3</c> … — a repeated hit picks one at random so it does not sound stamped.</summary>
+        AudioClip[] Variants(string id)
         {
-            if (_gain.TryGetValue(clip, out float g)) return g;
-            g = 1f;
-            if (clip.loadType == AudioClipLoadType.DecompressOnLoad && clip.samples > 0)
+            if (_variants.TryGetValue(id, out var v)) return v;
+            var list = new List<AudioClip>();
+            var first = Clip("sfx/" + id);
+            if (first != null)
             {
-                var data = new float[clip.samples * clip.channels];
-                if (clip.GetData(data, 0))
+                list.Add(first);
+                for (int n = 2; ; n++)
                 {
-                    double sum = 0;
-                    foreach (float s in data) sum += s * s;
-                    float rms = Mathf.Sqrt((float)(sum / data.Length));
-                    if (rms > 1e-5f) g = Mathf.Clamp(Mathf.Pow(10f, (-18f - 20f * Mathf.Log10(rms)) / 20f), 0.35f, 2.5f);
+                    var c = Clip("sfx/" + id + "_" + n);
+                    if (c == null) break;
+                    list.Add(c);
                 }
             }
-            _gain[clip] = g;
-            return g;
+            return _variants[id] = list.ToArray();
         }
+
+        /// <summary>Copies of one sound that may ring at once; past it the newest is dropped (hits and deaths come in dozens).</summary>
+        public static int MaxCopies(string id) =>
+            id.StartsWith("hit_") || id.StartsWith("enemy_death") || id == "chain_pop" ? 4 : id.StartsWith("ui_") ? 2 : 3;
+
+        /// <summary>Each copy already ringing lowers the next by ~3 dB, so a crowd of one sound does not stack into a roar.</summary>
+        public static float CrowdGain(int ringing) => 1f / Mathf.Sqrt(1f + ringing);
 
         /// <summary>Act changes swap the ambience (and the music when it is on).</summary>
         public void SetAct(int act)
@@ -136,21 +166,48 @@ namespace Lanternkeeper.View
             if (Muted) return;
             float now = Time.unscaledTime;
             if (_lastPlayed.TryGetValue(id, out float last) && now - last < gap) return;
-            var clip = Clip("sfx/" + id);
-            if (clip == null) return;
-            _lastPlayed[id] = now;
+            var clips = Variants(id);
+            if (clips.Length == 0) return;
             if (at.HasValue)
             {
                 float d = Vec2.Dist(at.Value, _world.Hero.Pos);
                 volume *= d <= 6f ? 1f : Mathf.Lerp(1f, 0.25f, Mathf.Clamp01((d - 6f) / 14f));
             }
+            int ringing = 0;
             AudioSource free = null;
-            foreach (var v in _voices) if (!v.isPlaying) { free = v; break; }
-            if (free == null) return; // every voice busy: the next one will do
-            free.clip = clip;
-            free.volume = Mathf.Min(1f, SfxVolume * volume * Loudness(clip));
-            free.pitch = pitch * Random.Range(0.94f, 1.06f);
+            for (int i = 0; i < Voices; i++)
+            {
+                if (!_voices[i].isPlaying) { free ??= _voices[i]; _voiceId[i] = null; }
+                else if (_voiceId[i] == id) ringing++;
+            }
+            if (ringing >= MaxCopies(id)) return;
+            // Every voice busy: a big moment (a drop, a level, a boss) takes the voice of the oldest small sound;
+            // anything else waits for the next one.
+            if (free == null && gap >= 0.3f) free = Steal();
+            if (free == null) return;
+            int slot = System.Array.IndexOf(_voices, free);
+            _voiceId[slot] = id;
+            _voiceBig[slot] = gap >= 0.3f;
+            _voiceStart[slot] = now;
+            _lastPlayed[id] = now;
+            free.clip = clips[clips.Length == 1 ? 0 : Random.Range(0, clips.Length)];
+            free.volume = Mathf.Min(1f, SfxVolume * volume * CrowdGain(ringing)) * SystemSettings.Volume(SystemSettings.Effects);
+            free.pitch = pitch * Random.Range(0.95f, 1.05f);
             free.Play();
+        }
+
+        readonly string[] _voiceId = new string[Voices];
+        readonly bool[] _voiceBig = new bool[Voices];
+        readonly float[] _voiceStart = new float[Voices];
+
+        AudioSource Steal()
+        {
+            int best = -1;
+            for (int i = 0; i < Voices; i++)
+                if (!_voiceBig[i] && (best < 0 || _voiceStart[i] < _voiceStart[best])) best = i;
+            if (best < 0) return null;
+            _voices[best].Stop();
+            return _voices[best];
         }
 
         /// <summary>The act's own sound when it exists, else the act I/II one it grew from.</summary>
@@ -236,9 +293,17 @@ namespace Lanternkeeper.View
             || id == "bone_puppet" || id == "sandstone_sentinel" || id == "bronze_veiled_general" || id == "sarcophagus_king"
             || id == "icemail_soldier" || id == "frost_lord_knight" || id == "giant_in_ice" || id == "icicle_spider";
 
+        bool _bossWas, _townWas;
+
         public void OnTick(List<SimEvent> events)
         {
             int heroId = _world.Hero.Id;
+            // 12-02: a boss turning on the hero roars once; walking into the town rings its bell once.
+            bool boss = _world.BossFighting, town = _world.InTown;
+            if (boss && !_bossWas) Play("boss_appear", 1f, 1f);
+            if (town && !_townWas) Play("town_bell", 1f, 0.7f);
+            _bossWas = boss;
+            _townWas = town;
             foreach (var ev in events)
             {
                 switch (ev.Type)
@@ -277,6 +342,12 @@ namespace Lanternkeeper.View
                     case SimEventType.Shot when ev.SourceId != heroId: Play("enemy_arrow", 0.15f, 0.45f, ev.From); break;
                     case SimEventType.LevelUp: Play("level_up", 0.5f, 0.9f); break;
                     case SimEventType.Rebirth: Play("evolve", 0.5f, 1f); Play("grand_resonance", 0.5f, 0.8f); break;
+                    // 고유 has its own deeper bell-and-choir hit, so legendary and unique tell apart by ear alone (P2-19).
+                    // 11-25: 유물 the unique's bell under a low resonance swell; 신화 bell, swell and the evolution chord at once —
+                    // each told apart by ear without new clips (1125_endgame_gear.md §1 전용 소리).
+                    case SimEventType.Drop when ev.Item != null && ev.Item.Rarity == Rarity.Mythic: Play("unique_drop", 0.3f, 1f); Play("grand_resonance", 0.3f, 0.9f); Play("evolve", 0.3f, 0.8f); break;
+                    case SimEventType.Drop when ev.Item != null && ev.Item.Rarity == Rarity.Relic: Play("unique_drop", 0.3f, 0.9f); Play("grand_resonance", 0.3f, 0.55f); break;
+                    case SimEventType.Drop when ev.Item != null && ev.Item.Rarity == Rarity.Unique: Play("unique_drop", 0.3f, 1f); break;
                     case SimEventType.Drop when ItemStyle.IsJackpot(ev.Item): Play("legendary_drop", 0.3f, 1f); break;
                     case SimEventType.Drop when ev.Item != null && ev.Item.Rarity == Rarity.Rare: Play("rare_drop", 0.2f, 0.6f, ev.Pos); break;
                     case SimEventType.RuneDrop: Play("rune_drop", 0.2f, 0.7f, ev.Pos); break;
@@ -284,6 +355,7 @@ namespace Lanternkeeper.View
                     case SimEventType.Evolved: Play("evolve", 0.5f, 1f); break;
                     case SimEventType.Unlocked: Play("unlock", 0.4f, 0.8f); break;
                     case SimEventType.Achievement: Play("unlock", 0.4f, 0.9f); break;
+                    case SimEventType.Milestone: Play("unlock", 0.4f, 0.7f); break; // 이정표: the goals' chime, softer
                     case SimEventType.Letter: Play("rune_drop", 0.4f, 0.8f); break;
                     case SimEventType.ChestOpened: Play("chest_open", 0.3f, 0.8f, ev.Pos); break;
                     case SimEventType.CampUnlocked: Play("camp_open", 0.5f, 0.9f); break;
@@ -292,6 +364,11 @@ namespace Lanternkeeper.View
                     case SimEventType.Telegraph: Play("telegraph_warn", 0.25f, 0.8f, ev.Pos); break;
                     case SimEventType.Slam: Play(SlamSound(ev.SkillId), 0.15f, 1f, ev.Pos); break;
                     case SimEventType.BossCast: Play(CastSoundBoss(ev.SkillId), 0.5f, 1f, ev.Pos); break;
+                    // 12-02: events that had no sound
+                    case SimEventType.Equip: Play("equip", 0.3f, 0.6f); break;
+                    case SimEventType.HeroRevived: Play("revive", 0.5f, 0.8f); break;
+                    case SimEventType.NightmareGate: Play("nightmare_gate", 1f, 0.9f); break;
+                    case SimEventType.SkillLevelUp: Play("unlock", 0.4f, 0.5f); break;
                 }
             }
         }

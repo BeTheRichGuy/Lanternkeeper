@@ -11,9 +11,9 @@ namespace Lanternkeeper.View
         readonly Transform _root;
         readonly SpriteRenderer _veil;
         readonly TextMesh _text, _sub;
-        float _t = 99f, _life, _hold;
-        Color _color;
-        bool _death;
+        float _t = 99f, _life, _hold, _peak = 0.92f;
+        Color _color, _textColor = new Color(0.85f, 0.25f, 0.2f), _subColor = new Color(0.8f, 0.72f, 0.65f);
+        bool _death, _rebirth;
 
         public ScreenFade(Transform camera, SpriteCatalog catalog, Material material)
         {
@@ -56,6 +56,12 @@ namespace Lanternkeeper.View
             _sub.transform.localPosition = new Vector3(0f, -0.35f * ui, 0f);
         }
 
+        /// <summary>The death screen is on (the top banner waits: a 대공명 plate lay over "등불이 꺼졌다", critique 15).</summary>
+        public bool DeathUp => _death && _t < _life;
+
+        /// <summary>The rebirth's gold wash is on: the augment deal that follows waits for its words to be read.</summary>
+        public bool RebirthUp => _rebirth && _t < _life;
+
         /// <summary>A new floor: from black to clear.</summary>
         public void FloorIn()
         {
@@ -64,16 +70,36 @@ namespace Lanternkeeper.View
         }
 
         /// <summary>The hero fell: sink to dark red, say so, then clear on the checkpoint.</summary>
-        public void Death(int deaths, bool retreat = false)
+        /// <param name="town">11-25: the hero wakes in the town and goes down to the checkpoint from there.</param>
+        public void Death(int deaths, bool retreat = false, bool town = false)
         {
             Begin(new Color(0.12f, 0.01f, 0.01f), 1.3f, 2.4f, true);
-            _text.text = "등불이 꺼졌다";
-            _sub.text = (retreat ? "한 구역 후퇴하여 정비합니다" : "구역 처음으로 복귀합니다") + " · 장비는 유지" + (deaths > 1 ? "   (" + deaths + "회차)" : "");
+            _text.text = Loc.T("등불이 꺼졌다");
+            string basis = town ? (retreat ? "마을에서 깨어납니다 · 정비 후 한 구역 앞에서" : "마을에서 깨어납니다 · 정비 후 구역 처음부터")
+                : retreat ? "한 구역 물러나 정비합니다" : "구역 처음으로 돌아갑니다";
+            _sub.text = Loc.T(deaths > 1 ? $"{basis} · 장비 유지   ({deaths}회차)" : $"{basis} · 장비 유지");
+        }
+
+        /// <summary>
+        /// Critique 15: the rebirth had one notice line and then the augment cards. Same fade as the death screen (its sound is
+        /// the Rebirth event's), in lantern gold and half as dark: the new start is named once, then the world comes back.
+        /// </summary>
+        public void Rebirth(string title, string sub)
+        {
+            Begin(new Color(0.42f, 0.24f, 0.07f), 0.9f, 2.4f, true);
+            _rebirth = true;
+            _peak = 0.6f;
+            _textColor = new Color(1f, 0.82f, 0.5f);
+            _subColor = new Color(0.95f, 0.88f, 0.75f);
+            _text.text = Loc.T(title);
+            _sub.text = Loc.T(sub);
         }
 
         void Begin(Color c, float hold, float life, bool death)
         {
             _color = c; _hold = hold; _life = life; _death = death; _t = 0f;
+            _rebirth = false; _peak = 0.92f;
+            _textColor = new Color(0.85f, 0.25f, 0.2f); _subColor = new Color(0.8f, 0.72f, 0.65f);
             _text.gameObject.SetActive(death);
             _sub.gameObject.SetActive(death);
             _root.gameObject.SetActive(true);
@@ -83,19 +109,19 @@ namespace Lanternkeeper.View
         {
             if (_t >= _life) return;
             _t += realDt;
-            if (_t >= _life) { _root.gameObject.SetActive(false); _death = false; return; }
+            if (_t >= _life) { _root.gameObject.SetActive(false); _death = false; _rebirth = false; return; }
             float a;
             if (_death)
             {
                 // Sink in for 0.35 s, hold, then lift over what is left.
                 a = _t < 0.35f ? _t / 0.35f : _t < 0.35f + _hold ? 1f : 1f - (_t - 0.35f - _hold) / (_life - 0.35f - _hold);
-                a *= 0.92f;
+                a *= _peak;
             }
             else a = 1f - _t / _life;
             _veil.color = new Color(_color.r, _color.g, _color.b, Mathf.Clamp01(a));
-            float ta = _death ? Mathf.Clamp01((_t - 0.25f) / 0.3f) * Mathf.Clamp01(a / 0.92f) : 0f;
-            _text.color = new Color(0.85f, 0.25f, 0.2f, ta);
-            _sub.color = new Color(0.8f, 0.72f, 0.65f, ta);
+            float ta = _death ? Mathf.Clamp01((_t - 0.25f) / 0.3f) * Mathf.Clamp01(a / _peak) : 0f;
+            _text.color = new Color(_textColor.r, _textColor.g, _textColor.b, ta);
+            _sub.color = new Color(_subColor.r, _subColor.g, _subColor.b, ta);
         }
     }
 }

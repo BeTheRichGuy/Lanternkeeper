@@ -37,6 +37,10 @@ namespace Lanternkeeper.Sim
         public readonly Equipment Gear = new Equipment();
         public readonly Derived Derived = new Derived();
         public bool Has(string essence) => Derived.Essences.Contains(essence);
+        /// <summary>11-25 유물 (1125_endgame_gear.md §1): a legendary power worn on a relic works at ×1.5.</summary>
+        public const float RelicPowerMul = 1.5f;
+        public float EssMul(string essence) => Derived.RelicEssences.Contains(essence) ? RelicPowerMul : 1f;
+        public bool OnRelic(string essence) => Derived.RelicEssences.Contains(essence);
 
         // ---------- skill system (docs/specs/2026-11-19-skill-rune-synergy-design.md) ----------
         /// <summary>Recommended ring in use (SkillBook.Presets index).</summary>
@@ -162,6 +166,17 @@ namespace Lanternkeeper.Sim
         public float Armor;
         /// <summary>Act boss techniques (SimWorld.Bosses): slam, tide, spores, pour, stars; and their display names.</summary>
         public string Kit = "", SlamName = "", SpecialName = "";
+        /// <summary>
+        /// 11-25 보스 대 원거리 (docs/design/1125_boss_balance.md), read only while it is a boss (act boss or floor boss):
+        /// chasing, it never walks slower than this share of the hero's speed; and when the hero has stayed out of reach
+        /// and it has not hurt the hero for <see cref="GapEvery"/> seconds it rushes at the hero (<see cref="GapName"/>,
+        /// drawn first). 0 turns either off. The defaults are the floor bosses' (elite defs grown into a floor's boss):
+        /// measured, 0.4 and up doubled the bow's and the staff's deaths to them. Act bosses keep their own pace (their
+        /// drawn slams already pressed ranged heroes as hard as melee; any pace floor there left 4 wins in 68 for the bow)
+        /// and rush only after 10 s without landing a blow.
+        /// </summary>
+        public float ChaseHeroPct = 0.3f, GapEvery = 8f;
+        public string GapName = "돌진";
         /// <summary>GDD §26.6: who it was before the fog — one line in the enemy codex.</summary>
         public string Lore = "";
     }
@@ -179,11 +194,11 @@ namespace Lanternkeeper.Sim
             switch (a)
             {
                 case EliteAffix.Multiplying: return "증식하는";
-                case EliteAffix.EmberAura: return "잿불 오라";
+                case EliteAffix.EmberAura: return "화염 오라";
                 case EliteAffix.Shielded: return "보호막";
                 case EliteAffix.Hasted: return "날랜";
                 case EliteAffix.Vampiric: return "흡혈하는";
-                case EliteAffix.FrostBurst: return "서리 폭발";
+                case EliteAffix.FrostBurst: return "냉기 폭발";
                 default: return "";
             }
         }
@@ -238,6 +253,23 @@ namespace Lanternkeeper.Sim
         public float Stored, StoredMul;
         /// <summary>Act boss technique timers (SimWorld.Bosses).</summary>
         public double NextSlam, NextSpecial;
+        /// <summary>Boss gap closer (SimWorld.Bosses): earliest next rush, and the rush under way (lands at GapLandAt).</summary>
+        public double GapReadyAt, GapLandAt;
+        public Vec2 GapFrom, GapTo;
+        /// <summary>
+        /// 11-25 E3 monster AI (SimWorld.MonsterAI): the elite's next signature skill (a caster's next hex), a mender's
+        /// next heal, a ranged enemy's step-back window, when a flanker started circling, swings counted for the heavy blow,
+        /// the one-time elite enrage, and a boss's phase (0..2), fight start, phase-skill timers, nemesis pull and enrage.
+        /// </summary>
+        public double SigReadyAt, MendReadyAt, RetreatUntil, RetreatReadyAt, FlankSince = -1, FightSince = -1, BarrageAt, NovaAt, NemesisAt, PullAt = -1;
+        public int Swings, BossPhase, PullSlot = -1;
+        public bool Enraged, BossEnraged;
+        /// <summary>E3: mended until then (one mend per pulse length, however many casters stand round it).</summary>
+        public double MendedUntil;
+        /// <summary>E3: called by an elite or a boss — a hollow shade whose death pops no chain (measured: seven minions'
+        /// pops took 70% of a nightmare boss's life).</summary>
+        public bool Hollow;
+        public Vec2 PullFrom;
     }
 
     /// <summary>Zone enemy ranks and per-floor mix (GDD §6.1, Nomad Idle rotation idea).</summary>
@@ -262,7 +294,7 @@ namespace Lanternkeeper.Sim
         public static readonly EnemyDef Elite = new EnemyDef { Id = "brute", Name = "무덤파기 거구", Lore = "무덤을 파던 일꾼. 파낸 흙보다 묻은 이웃이 많았다.", MaxHp = 40, Damage = 6, MoveSpeed = 1.1f, Xp = 20 };
 
         /// <summary>Act I boss 무덤 군주 (hp/damage scaled at spawn).</summary>
-        public static readonly EnemyDef BossDef = new EnemyDef { Id = "gravelord", Name = "무덤 군주", Lore = "죽은 자를 지키다 그들의 왕이 된 묘지기.", MaxHp = 70, Damage = 8, MoveSpeed = 1.0f, Xp = 12, Kit = "slam", SlamName = "무덤 내려찍기", SpecialName = "죽은 자여, 일어나라" };
+        public static readonly EnemyDef BossDef = new EnemyDef { Id = "gravelord", Name = "무덤 군주", Lore = "죽은 자를 지키다 그들의 왕이 된 묘지기.", MaxHp = 70, Damage = 8, MoveSpeed = 1.0f, Xp = 12, Kit = "slam", SlamName = "무덤 내려찍기", SpecialName = "죽은 자여, 일어나라", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "무덤 돌진" };
 
         /// <summary>
         /// Per zone, per floor: which ranks (0-based into <see cref="Crypt"/>) appear. New enemies arrive one at a time
@@ -322,12 +354,12 @@ namespace Lanternkeeper.Sim
 
         public static readonly EnemyDef[] Forge =
         {
-            new EnemyDef { Id = "slag_worker",    Name = "광재 일꾼",     Lore = "별의 쇠를 나르던 일꾼. 쇳물이 손에서 팔로, 팔에서 가슴으로 올라왔다.", MaxHp = 34, Damage = 5, MoveSpeed = 1.3f, Xp = 5 },
+            new EnemyDef { Id = "slag_worker",    Name = "광재 일꾼",     Lore = "별의 쇠를 나르던 일꾼. 쇳물이 손과 팔을 타고 가슴까지 올랐다.", MaxHp = 34, Damage = 5, MoveSpeed = 1.3f, Xp = 5 },
             new EnemyDef { Id = "ember_imp",      Name = "불씨 견습생",     Lore = "풀무 앞을 지키던 견습공. 불씨만큼 작아졌다.", MaxHp = 14, Damage = 3, MoveSpeed = 2.8f, AttackSpeed = 1.1f, Xp = 4 },
-            new EnemyDef { Id = "bellows_priest", Name = "풀무 사제",     Lore = "불에게 기도하던 조합의 사제. 숨을 불어넣는 것이 기도였다.", MaxHp = 24, Damage = 4.5f, MoveSpeed = 1.1f, AttackSpeed = 0.4f, Xp = 7, Range = 5f },
+            new EnemyDef { Id = "bellows_priest", Name = "풀무 사제",     Lore = "불에 기도하던 조합의 사제. 숨을 불어넣는 일이 기도였다.", MaxHp = 24, Damage = 4.5f, MoveSpeed = 1.1f, AttackSpeed = 0.4f, Xp = 7, Range = 5f },
             new EnemyDef { Id = "iron_golem",     Name = "쇠 골렘",       Lore = "조합이 만든 첫 작품. 주인이 없어도 일을 멈추지 않는다.", MaxHp = 80, Damage = 7, MoveSpeed = 0.8f, Xp = 11, Armor = 0.35f },
             new EnemyDef { Id = "forge_hound",    Name = "대장간 사냥개", Lore = "대장간 문을 지키던 개. 쇳물을 핥다가 쇳물이 되었다.", MaxHp = 32, Damage = 6, MoveSpeed = 2.6f, AttackSpeed = 0.9f, Xp = 8 },
-            new EnemyDef { Id = "ash_wisp",       Name = "재 도깨비불",   Lore = "녹아 사라진 이들의 마지막 숨. 재로 떠돈다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.4f, AttackSpeed = 1.0f, Xp = 3 },
+            new EnemyDef { Id = "ash_wisp",       Name = "재 도깨비불",   Lore = "녹아 사라진 이들의 마지막 숨. 재가 되어 떠돈다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.4f, AttackSpeed = 1.0f, Xp = 3 },
         };
 
         static readonly int[][][] ForgePatterns =
@@ -345,8 +377,8 @@ namespace Lanternkeeper.Sim
             new EnemyDef { Id = "void_crawler",   Name = "기어다니는 공허", Lore = "꺼진 별 틈에서 기어 나온 것. 무엇이었는지 아무도 모른다.", MaxHp = 15, Damage = 3.5f, MoveSpeed = 2.8f, AttackSpeed = 1.1f, Xp = 4 },
             new EnemyDef { Id = "starless_seer",  Name = "별 없는 점술사", Lore = "별을 읽던 점술사. 이제 읽을 별이 없다.", MaxHp = 24, Damage = 4.5f, MoveSpeed = 1.1f, AttackSpeed = 0.4f, Xp = 7, Range = 5.5f },
             new EnemyDef { Id = "husk_titan",     Name = "빈 껍질 거인", Lore = "별을 맞고도 서 있던 자. 속이 비어도 서 있다.", MaxHp = 85, Damage = 7, MoveSpeed = 0.8f, Xp = 11, Armor = 0.35f },
-            new EnemyDef { Id = "abyss_stalker",  Name = "심연 추적자", Lore = "첫 등불지기를 쫓아 내려온 사냥꾼. 아직 쫓고 있다.", MaxHp = 34, Damage = 6, MoveSpeed = 2.6f, AttackSpeed = 0.9f, Xp = 8 },
-            new EnemyDef { Id = "star_shard",     Name = "별 파편", Lore = "꺼진 별의 부스러기. 아직 빛이 되고 싶어 떠돈다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.6f, AttackSpeed = 1.0f, Xp = 3 },
+            new EnemyDef { Id = "abyss_stalker",  Name = "심연 추적자", Lore = "첫 등불지기를 쫓아 내려온 사냥꾼. 아직도 쫓고 있다.", MaxHp = 34, Damage = 6, MoveSpeed = 2.6f, AttackSpeed = 0.9f, Xp = 8 },
+            new EnemyDef { Id = "star_shard",     Name = "별 파편", Lore = "꺼진 별의 부스러기. 아직 빛이 되려 떠돈다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.6f, AttackSpeed = 1.0f, Xp = 3 },
         };
 
         static readonly int[][][] AbyssPatterns =
@@ -360,7 +392,7 @@ namespace Lanternkeeper.Sim
         public static readonly EnemyDef[] Sand =
         {
             new EnemyDef { Id = "bandaged_wanderer", Name = "붕대 방랑자", Lore = "순례 상인이었다. 붕대 아래 얼굴은 모래가 지웠다.", MaxHp = 22, Damage = 3, MoveSpeed = 1.5f, Xp = 4 },
-            new EnemyDef { Id = "scarab_swarm", Name = "갑충 떼", Lore = "낙타 몰이꾼이 기르던 가축의 등에 깃든 벌레들.", MaxHp = 12, Damage = 2, MoveSpeed = 2.7f, Xp = 3, AttackSpeed = 1.1f },
+            new EnemyDef { Id = "scarab_swarm", Name = "갑충 떼", Lore = "낙타 몰이꾼이 부리던 가축 등에 깃든 벌레들.", MaxHp = 12, Damage = 2, MoveSpeed = 2.7f, Xp = 3, AttackSpeed = 1.1f },
             new EnemyDef { Id = "shroud_wraith", Name = "해진 천 유령", Lore = "장례 행렬의 곡꾼. 아직도 누군가를 위해 운다.", MaxHp = 18, Damage = 3.5f, MoveSpeed = 1.2f, Xp = 5, AttackSpeed = 0.5f, Range = 4.5f },
             new EnemyDef { Id = "sandstone_sentinel", Name = "사암 파수석", Lore = "무덤을 짓던 석공. 자기가 깎은 돌이 되었다.", MaxHp = 45, Damage = 4.5f, MoveSpeed = 0.9f, Xp = 7, Armor = 0.3f },
             new EnemyDef { Id = "sand_wolf", Name = "모래 늑대", Lore = "상단을 지키던 호위견. 주인을 잊고도 모래를 지킨다.", MaxHp = 28, Damage = 4.5f, MoveSpeed = 2.5f, Xp = 5, AttackSpeed = 0.9f },
@@ -381,10 +413,10 @@ namespace Lanternkeeper.Sim
         {
             new EnemyDef { Id = "flesh_crawler", Name = "살덩이 기는 자", Lore = "도살장 일꾼. 다루던 고기와 구분이 사라졌다.", MaxHp = 32, Damage = 4, MoveSpeed = 1.4f, Xp = 5 },
             new EnemyDef { Id = "wailing_brood", Name = "신음하는 응애", Lore = "어린 고아들. 서로를 껴안은 채 굳었다.", MaxHp = 14, Damage = 3, MoveSpeed = 2.7f, Xp = 4, AttackSpeed = 1.1f },
-            new EnemyDef { Id = "sinew_summoner", Name = "힘줄 꼭두각시사", Lore = "연극 극단원. 이제 힘줄로 인형을 놀린다.", MaxHp = 24, Damage = 4.5f, MoveSpeed = 1.1f, Xp = 7, AttackSpeed = 0.4f, Range = 5f },
+            new EnemyDef { Id = "sinew_summoner", Name = "힘줄 꼭두각시사", Lore = "극단원. 이제 힘줄로 인형을 놀린다.", MaxHp = 24, Damage = 4.5f, MoveSpeed = 1.1f, Xp = 7, AttackSpeed = 0.4f, Range = 5f },
             new EnemyDef { Id = "hook_butcher", Name = "갈고리 도살자", Lore = "푸주한. 갈고리를 내려놓는 법을 잊었다.", MaxHp = 70, Damage = 6, MoveSpeed = 0.85f, Xp = 10, Armor = 0.25f },
             new EnemyDef { Id = "blood_hound", Name = "핏빛 사냥개", Lore = "사냥개. 피 냄새만 기억한다.", MaxHp = 34, Damage = 6, MoveSpeed = 2.4f, Xp = 8, AttackSpeed = 0.9f },
-            new EnemyDef { Id = "bone_puppet", Name = "뼈 인형", Lore = "외과의의 조수. 뼈를 맞추다 뼈가 되었다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.6f, Xp = 3, AttackSpeed = 1.0f },
+            new EnemyDef { Id = "bone_puppet", Name = "뼈 인형", Lore = "외과의 조수. 뼈를 맞추다 뼈가 되었다.", MaxHp = 12, Damage = 2.5f, MoveSpeed = 2.6f, Xp = 3, AttackSpeed = 1.0f },
         };
         /// <summary>막 IV 얼음 동굴.</summary>
         public static readonly EnemyDef[] Ice =
@@ -409,7 +441,7 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "I", Name = "모래 무덤 동굴", Ranks = Sand, Patterns = StdPatterns,
                 Elite = new EnemyDef { Id = "bronze_veiled_general", Name = "청동 면사 장군", Lore = "무덤을 지키던 근위대장. 지켜야 할 왕이 모래에 묻혔다.", MaxHp = 40, Damage = 6, MoveSpeed = 1.1f, Xp = 20, Armor = 0.2f },
-                Boss = new EnemyDef { Id = "sarcophagus_king", Name = "석관 군주", Lore = "오래전 이 땅의 왕. 별이 지던 밤, 홀로 남았다.", MaxHp = 70, Damage = 8, MoveSpeed = 1.0f, Xp = 12, Kit = "slam", SlamName = "모래 내려찍기", SpecialName = "모래에서 일어서라" },
+                Boss = new EnemyDef { Id = "sarcophagus_king", Name = "석관 군주", Lore = "오래전 이 땅의 왕. 별이 지던 밤, 홀로 남았다.", MaxHp = 70, Damage = 8, MoveSpeed = 1.0f, Xp = 12, Kit = "slam", SlamName = "모래 내려찍기", SpecialName = "모래에서 일어서라", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "모래 돌진" },
                 ZoneLines = new[]
                 {
                     "모래 무덤의 입구\n햇빛이 닿는 마지막 곳. 모래가 이름을 덮는다",
@@ -422,7 +454,7 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "II", Name = "뿌리 밀림", Ranks = Jungle, Patterns = StdPatterns,
                 Elite = new EnemyDef { Id = "antler_knight", Name = "가지뿔 순록 기사", Lore = "숲 순찰대장. 뿔이 가지가 되어 하늘을 찾는다.", MaxHp = 44, Damage = 6, MoveSpeed = 1.1f, Xp = 20, Armor = 0.2f },
-                Boss = new EnemyDef { Id = "crowned_great_tree", Name = "뿌리 왕관 거목", Lore = "마을 신목에 기도하던 장로. 기도가 뿌리가 되었다.", MaxHp = 75, Damage = 9, MoveSpeed = 0.9f, Xp = 13, Kit = "spores", SlamName = "포자 폭풍", SpecialName = "뿌리의 아이들" },
+                Boss = new EnemyDef { Id = "crowned_great_tree", Name = "뿌리 왕관 거목", Lore = "마을 신목에 기도하던 장로. 기도가 뿌리가 되었다.", MaxHp = 75, Damage = 9, MoveSpeed = 0.9f, Xp = 13, Kit = "spores", SlamName = "포자 폭풍", SpecialName = "뿌리의 아이들", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "뿌리 뻗기" },
                 ZoneLines = new[]
                 {
                     "뿌리의 문턱\n땅 위의 숲이 그리워 아래로 뻗은 뿌리들",
@@ -435,7 +467,7 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "III", Name = "핏덩이 소굴", Ranks = Flesh, Patterns = StdPatterns,
                 Elite = new EnemyDef { Id = "fleshmail_warden", Name = "살가죽 갑옷 간수", Lore = "지하 감옥 간수장. 열쇠 대신 갈고리를 쥐었다.", MaxHp = 46, Damage = 6.5f, MoveSpeed = 1.0f, Xp = 20, Armor = 0.25f },
-                Boss = new EnemyDef { Id = "pulse_lord", Name = "맥박 군주", Lore = "병든 자를 돌보던 성직자. 병과 하나가 되었다.", MaxHp = 80, Damage = 9, MoveSpeed = 0.9f, Xp = 14, Kit = "tide", SlamName = "피의 파도", SpecialName = "맥박" },
+                Boss = new EnemyDef { Id = "pulse_lord", Name = "맥박 군주", Lore = "병든 자를 돌보던 성직자. 병과 하나가 되었다.", MaxHp = 80, Damage = 9, MoveSpeed = 0.9f, Xp = 14, Kit = "tide", SlamName = "피의 파도", SpecialName = "맥박", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "핏물 돌진" },
                 ZoneLines = new[]
                 {
                     "도살장 아래\n여기서 무엇이 잘렸는지 묻지 마라",
@@ -448,7 +480,7 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "IV", Name = "얼음 동굴", Ranks = Ice, Patterns = StdPatterns,
                 Elite = new EnemyDef { Id = "frost_lord_knight", Name = "서리 군주 기사", Lore = "변방 요새의 기사단장. 끝까지 자리를 비우지 않았다.", MaxHp = 48, Damage = 7, MoveSpeed = 1.0f, Xp = 20, Armor = 0.25f },
-                Boss = new EnemyDef { Id = "giant_in_ice", Name = "얼음 속 거인", Lore = "별이 지던 날 끝까지 요새 문을 지킨 문지기.", MaxHp = 85, Damage = 10, MoveSpeed = 0.9f, Xp = 15, Kit = "stars", SlamName = "고드름 낙하", SpecialName = "서리 후광" },
+                Boss = new EnemyDef { Id = "giant_in_ice", Name = "얼음 속 거인", Lore = "별이 지던 날 끝까지 요새 문을 지킨 문지기.", MaxHp = 85, Damage = 10, MoveSpeed = 0.9f, Xp = 15, Kit = "stars", SlamName = "고드름 낙하", SpecialName = "서리 후광", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "빙판 돌진" },
                 ZoneLines = new[]
                 {
                     "서리 길\n발자국은 얼었고, 발자국의 주인도 얼었다",
@@ -461,10 +493,10 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "V", Name = "녹은 대장간", Ranks = Forge, Patterns = ForgePatterns,
                 Elite = new EnemyDef { Id = "guild_enforcer", Name = "조합 집행자", Lore = "조합의 규칙을 망치로 지키던 자. 규칙만 남았다.", MaxHp = 50, Damage = 7, MoveSpeed = 1.0f, Xp = 20, Armor = 0.25f },
-                Boss = new EnemyDef { Id = "molten_giant", Name = "쇳물 거인", Lore = "쇳물과 하나가 된 조합장. 새 별을 벼려 내면 하늘이 돌아올 거라 믿었다.", MaxHp = 90, Damage = 10, MoveSpeed = 0.9f, Xp = 15, Kit = "pour", SlamName = "쇳물 내려찍기", SpecialName = "새 별을 벼려라" },
+                Boss = new EnemyDef { Id = "molten_giant", Name = "쇳물 거인", Lore = "쇳물과 하나가 된 조합장. 새 별을 벼려 내면 하늘이 돌아올 거라 믿었다.", MaxHp = 90, Damage = 10, MoveSpeed = 0.9f, Xp = 15, Kit = "pour", SlamName = "쇳물 내려찍기", SpecialName = "새 별을 벼려라", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "쇳물 돌진" },
                 ZoneLines = new[]
                 {
-                    "광재의 갱도\n떨어진 별의 쇠를 캐던 이들이 아직 곡괭이를 쥐고 있다",
+                    "광재의 갱도\n떨어진 별의 쇠를 캐던 이들이 아직 곡괭이를 쥔 채 서 있다",
                     "풀무의 전당\n불은 꺼지지 않았다. 꺼뜨릴 사람이 없었으니까",
                     "거푸집의 무덤\n새 별을 부으려던 틀이 금 간 채 식어 있다",
                     "쇳물 거인의 노\n그는 아직 별을 두드리고 있다",
@@ -474,7 +506,7 @@ namespace Lanternkeeper.Sim
             {
                 Numeral = "VI", Name = "별 없는 심연", Ranks = Abyss, Patterns = AbyssPatterns,
                 Elite = new EnemyDef { Id = "ash_herald", Name = "재의 전령", Lore = "별이 떨어진다고 외치던 전령. 그때는 아무도 믿지 않았다.", MaxHp = 52, Damage = 7, MoveSpeed = 1.0f, Xp = 20, Armor = 0.25f },
-                Boss = new EnemyDef { Id = "dead_star_apostle", Name = "꺼진 별의 사도", Lore = "아무 준비 없이 별을 맞은 자들. 누군가 일러 주었더라면.", MaxHp = 95, Damage = 10, MoveSpeed = 0.9f, Xp = 16, Kit = "stars", SlamName = "별 낙하", SpecialName = "재의 후광" },
+                Boss = new EnemyDef { Id = "dead_star_apostle", Name = "꺼진 별의 사도", Lore = "아무 준비 없이 별을 맞은 자들. 누군가 일러 주었더라면.", MaxHp = 95, Damage = 10, MoveSpeed = 0.9f, Xp = 16, Kit = "stars", SlamName = "별 낙하", SpecialName = "재의 후광", ChaseHeroPct = 0f, GapEvery = 10f, GapName = "재의 강하" },
                 ZoneLines = new[]
                 {
                     "순례자의 끝\n별을 보러 내려온 이들이 별의 시체 곁에 앉아 있다",

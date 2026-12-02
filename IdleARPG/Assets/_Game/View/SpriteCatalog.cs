@@ -46,7 +46,10 @@ namespace Lanternkeeper.View
         Dictionary<string, Entry> _map;
         /// <summary>key → anim → entry, so per-frame animation lookups never build strings.</summary>
         Dictionary<string, Dictionary<string, Entry>> _anims;
-        static readonly HashSet<string> AnimNames = new HashSet<string> { "idle", "walk", "attack", "hurt", "death" };
+        static readonly HashSet<string> AnimNames = new HashSet<string> { "idle", "walk", "attack", "hurt", "death", "spin",
+            "skill_heat", "skill_thorn", "skill_taunt", "skill_aura", "skill_barrier",
+            "skill_chain", "skill_trap", "skill_blades", "skill_timestop", "skill_meteor", "skill_blessing",
+            "jump_slam", "cast_big", "roll", "charge" };
 
         Dictionary<string, Entry> Map
         {

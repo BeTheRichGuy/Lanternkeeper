@@ -32,7 +32,9 @@ namespace Lanternkeeper.Sim
             }
         }
 
-        public bool CanRebirth => Hero.Level >= LevelCap;
+        /// <remarks>Critique 14: with all 40 ember lit a rebirth would only reset the level (ember +0, XP goes to the 심지),
+        /// so it is no longer offered — the goal line, the town's red dot and the bonfire's button all stop asking.</remarks>
+        public bool CanRebirth => !Edition.Demo && Hero.Level >= LevelCap && Hero.EmberLevel < EmberCap; // the demo ends at Lv60 (Edition)
 
         /// <summary>XP a wick level costs: the Lv100 step, 10% more each level (endless, slow).</summary>
         public static long WickCost(int wickLevel) => (long)(XpCurve.ToNext(IntegratedCap - 1) * (1.0 + 0.1 * wickLevel));
@@ -43,6 +45,7 @@ namespace Lanternkeeper.Sim
         /// </summary>
         void PastCap()
         {
+            if (Edition.Demo) { Hero.Xp = Math.Max(0, Hero.XpToNext - 1); return; } // the demo: no XP past Lv60 (bar held full; no ember, no wick)
             if (Hero.EmberLevel < EmberCap) { Hero.OverflowXp += Hero.Xp; Hero.Xp = 0; return; }
             Hero.WickXp += Hero.Xp;
             Hero.Xp = 0;

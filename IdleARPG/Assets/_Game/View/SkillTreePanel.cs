@@ -17,7 +17,7 @@ namespace Lanternkeeper.View
     /// </summary>
     public sealed class SkillTreePanel
     {
-        const float W = 880f, H = 500f, TreeW = 596f, CardX = 608f, CardW = W - CardX - 12f;
+        const float W = UiKit.LargeW, H = UiKit.WindowH, TreeW = 596f, CardX = 608f, CardW = W - CardX - 12f;
         const float BodyTop = 60f, BodyBottom = H - 32f; // under the tab rule; the status line sits below
         const int TraitTab = 3;
         readonly UiKit _ui;
@@ -32,8 +32,6 @@ namespace Lanternkeeper.View
         // 특성 tab: each keystone's name and state line, and the gold edge of the chosen ultimate's card.
         readonly List<(Text name, Text status, TreeNode node)> _keyLabels = new List<(Text, Text, TreeNode)>();
         readonly List<(GameObject edge, TreeNode node)> _ultEdges = new List<(GameObject, TreeNode)>();
-        Text _resetLabel;
-        float _resetAskedAt = -10f;
         public bool Visible { get; private set; }
 
         sealed class NodeView
@@ -63,36 +61,44 @@ namespace Lanternkeeper.View
         {
             _ui = ui;
             _world = world;
-            _win = ui.Window("Skill Tree", W, H, "스킬 트리", Toggle, out _title);
+            // "?" is the window's own (E3); here it opens the tree's legend, which starts with the screen's paragraph.
+            _win = ui.Window("Skill Tree", UiKit.WindowSize.Large, "스킬 트리", Toggle, out _title, onHelp: () =>
+            {
+                _legend.SetActive(!_legend.activeSelf);
+                if (_legend.activeSelf) _legend.transform.SetAsLastSibling();
+            });
 
             // ---------- top bar: the four tabs left, points · 자동 분배 · 초기화 right (as RingPanel's tab row) ----------
             for (int t = 0; t < 4; t++)
             {
                 int tab = t;
-                var btn = ui.Button(_win, t == TraitTab ? "특성" : "", 16f + t * 108f, 32f, 104f, 22f, () => ShowTab(tab));
+                var btn = ui.Tab(_win, t == TraitTab ? "특성" : "", 16f + t * 108f, 104f, () => ShowTab(tab));
                 _tabText[t] = btn.GetComponentInChildren<Text>();
-                _tabBar[t] = UiKit.Fill(_win, "tab bar", 16f + t * 108f, 52f, 104f, 3f, UiKit.Gold);
+                _tabBar[t] = UiKit.TabUnderline(_win, 16f + t * 108f, 104f);
             }
-            UiKit.Fill(_win, "tab rule", 12f, 54f, W - 24f, 1f, UiKit.Line);
+            UiKit.TabRule(_win, W);
             _points = UiKit.Label(_win, "", 452f, 36f, 214f, 14f, 12, TextAnchor.UpperRight, UiKit.Gold);
             _points.horizontalOverflow = HorizontalWrapMode.Overflow;
             var auto = ui.Button(_win, "", 676f, 33f, 116f, 19f, () => { _world.SetTreeAuto(!_world.Hero.TreeAuto); Changed(); });
             _autoLabel = auto.GetComponentInChildren<Text>();
-            // UX plan B6③: a reset is undone by nothing - the first click asks, a second within 3 s does it.
-            var reset = ui.Button(_win, "초기화", 798f, 33f, 66f, 19f, null);
-            var resetLabel = reset.GetComponentInChildren<Text>();
-            reset.onClick.AddListener(() =>
+            // UX plan B6③: a reset asks first — in the one shared confirm box (E3).
+            ui.Button(_win, "초기화", 798f, 33f, 66f, 19f, () =>
             {
-                if (Time.unscaledTime - _resetAskedAt < 3f) { _world.ResetTree(); Changed(); _resetAskedAt = -10f; if (resetLabel != null) resetLabel.text = "초기화"; return; }
-                _resetAskedAt = Time.unscaledTime;
-                if (resetLabel != null) resetLabel.text = "<color=#ff8a70>정말?</color>";
+                _ask.gameObject.SetActive(false);
+                _log.gameObject.SetActive(false);
+                _ui.Confirm("<color=#ffd38a>스킬 트리 초기화</color>\n투자한 포인트를 모두 돌려받고 자동 분배를 끕니다.", "초기화", () => { _world.ResetTree(); Changed(); });
             });
-            _resetLabel = resetLabel;
+
+            // UX plan B6①: in the window's head, what 자동 분배 did and a list of its latest picks (left of ? and ×).
+            _autoLine = UiKit.Label(_win, "", 300f, 9f, W - 300f - 168f, 16f, 12, TextAnchor.UpperRight, UiKit.Ink);
+            _autoLine.horizontalOverflow = HorizontalWrapMode.Overflow;
+            _logButton = ui.Button(_win, "투자 내역", W - 160f, 6f, 100f, 19f, ToggleLog).gameObject;
 
             UiKit.Fill(_win, "tree back", 8f, BodyTop, TreeW - 8f, BodyBottom - BodyTop, new Color(0f, 0f, 0f, 0.35f));
             _treeLayer = UiKit.Rect(_win, "tree", 0f, 0f, TreeW, H);
             // One line under the tree: what the player can do here now (critique 6: "자동 분배: 켬" and 0 points said nothing).
             _footer = UiKit.Label(_win, "", 16f, H - 25f, TreeW - 24f, 14f, 12, TextAnchor.UpperLeft, UiKit.Dim);
+            GlossaryHint.Attach(ui, _footer);
 
             // ---------- card (right): the node pointed at, on the same burnt parchment as the skill-placement card ----------
             var paper = ui.Sprite(_win, "ui/ui2_parchment", CardX, BodyTop, CardW, BodyBottom - BodyTop, sliced: true);
@@ -103,20 +109,176 @@ namespace Lanternkeeper.View
             _cardName = UiKit.Label(_win, "", CardX + 94f, 74f, CardW - 94f - 30f, 40f, 14, TextAnchor.UpperLeft, UiKit.Gold, title: true);
             _cardBody = UiKit.Label(_win, "", CardX + 12f, 156f, CardW - 24f, 290f, 12, TextAnchor.UpperLeft, UiKit.Ink);
             _cardBody.lineSpacing = 1.12f;
+            GlossaryHint.Attach(ui, _cardBody);
 
-            // The legend behind "?" (critique 6 P2: it sat inside the card, mixed with the description).
-            var help = ui.Button(_win, "?", CardX + CardW - 28f, 66f, 20f, 18f, null);
-            var legend = UiKit.Rect(_win, "legend", CardX + 8f, BodyBottom - 128f, CardW - 16f, 120f);
+            // The legend behind the window's "?" (E3; critique 6 P2: it sat inside the card, mixed with the description).
+            // Under the title band at the right, like every window's "?" box; the screen's paragraph first, a click closes it.
+            const float LegW = 380f, LegH = 186f;
+            var legend = UiKit.Rect(_win, "legend", W - 12f - LegW, 28f, LegW, LegH);
             var lb = legend.gameObject.AddComponent<Image>();
-            lb.color = new Color(0.04f, 0.035f, 0.05f, 0.97f);
-            lb.raycastTarget = false;
-            UiKit.Fill(legend, "edge", 0f, 0f, CardW - 16f, 1f, UiKit.Line);
-            UiKit.Label(legend, "<color=#ffcf5a>금빛으로 빛나는 칸</color>  배운 칸\n<color=#9fd28a>+</color> 붙은 칸  지금 배울 수 있음 (클릭)\n<color=#8a8178>어둡고 자물쇠</color>  아직 잠김\n큰 원 스킬 · 마름모 변형 · 가시 원 진화\n<color=#8a8178>진화는 그 스킬 숙련 " + SkillTree.EvoMastery + "부터</color>",
-                10f, 8f, CardW - 36f, 104f, 12, TextAnchor.UpperLeft, UiKit.Ink).lineSpacing = 1.15f;
+            lb.color = new Color(0.035f, 0.032f, 0.045f, 1f);
+            UiKit.Edge(legend, LegW, LegH, new Color(1f, 0.83f, 0.5f, 0.45f));
+            UiKit.Label(legend, $"레벨이 오르면 포인트가 생기고, 자동 분배가 알아서 찍습니다.\n직접 찍고 싶으면 칸을 누르세요.\n\n<color=#ffcf5a>금빛 칸</color>  습득 완료\n<color=#9fd28a>+</color> 표시 칸  습득 가능 (클릭)\n<color=#8a8178>어두운 자물쇠 칸</color>  잠김\n큰 원 스킬 · 마름모 변형 · 가시 원 진화\n<color=#8a8178>진화는 스킬 숙련 {SkillTree.EvoMastery}부터</color>",
+                12f, 10f, LegW - 24f, LegH - 20f, 12, TextAnchor.UpperLeft, UiKit.Ink).lineSpacing = 1.15f;
+            legend.gameObject.AddComponent<UiPointer>().LeftClick = () => legend.gameObject.SetActive(false);
             _legend = legend.gameObject;
             _legend.SetActive(false);
-            help.onClick.AddListener(() => _legend.SetActive(!_legend.activeSelf));
+            BuildLog();
+            BuildAsk();
             SetVisible(false);
+        }
+
+        // ---------- 자동 분배 기록 (B6 ①) ----------
+
+        const float LogW = 300f;
+        Text _autoLine, _logText;
+        GameObject _logButton;
+        RectTransform _log;
+
+        void BuildLog()
+        {
+            _log = UiKit.Rect(_win, "auto log", W - 12f - LogW, 58f, LogW, 200f); // under the top bar: 자동 분배 stays in sight
+            var back = _log.gameObject.AddComponent<Image>();
+            back.color = new Color(0.035f, 0.032f, 0.045f, 1f); // opaque (at 0.98 the card's text read through), and it takes the card's clicks
+            Outline(_log, LogW, 200f);
+            _logText = UiKit.Label(_log, "", 12f, 10f, LogW - 24f, 180f, 12, TextAnchor.UpperLeft, UiKit.Ink);
+            _logText.lineSpacing = 1.15f;
+            _ui.Button(_log, "×", LogW - 28f, 6f, 20f, 18f, () => _log.gameObject.SetActive(false)); // the one close mark (E3)
+            _log.gameObject.SetActive(false);
+        }
+
+        void ToggleLog()
+        {
+            bool open = !_log.gameObject.activeSelf;
+            _log.gameObject.SetActive(open);
+            if (!open) return;
+            _ask.gameObject.SetActive(false);
+            FillLog();
+            _log.SetAsLastSibling();
+        }
+
+        /// <summary>The latest picks, newest first; after a load (the log is not saved) the tree's last ten in its order.</summary>
+        void FillLog()
+        {
+            var h = _world.Hero;
+            var tree = SkillTree.For(h.ClassId);
+            var log = _world.TreeAutoLog;
+            var ids = new List<string>();
+            string head;
+            if (log.Count > 0)
+            {
+                for (int i = log.Count - 1; i >= 0; i--) ids.Add(log[i]);
+                head = "자동 분배가 최근 투자한 칸 <color=#8a8178>(최근순)</color>";
+            }
+            else
+            {
+                for (int i = h.TreeOrder.Count - 1; i >= 0 && ids.Count < SkillTree.AutoLogCap; i--) ids.Add(h.TreeOrder[i]);
+                head = $"자동 분배가 찍은 칸 <color=#8a8178>(이번 접속에서 새로 찍은 칸이 없어 마지막 {ids.Count}칸)</color>";
+            }
+            var sb = new StringBuilder("<color=#ffcf5a>").Append(head).Append("</color>");
+            int lines = 2;
+            foreach (var id in ids)
+            {
+                var n = tree.Get(id);
+                if (n == null) continue;
+                sb.Append('\n').Append(NodeLine(h, n));
+                lines++;
+            }
+            if (ids.Count == 0) { sb.Append("\n<color=#8a8178>아직 투자한 칸이 없습니다</color>"); lines++; }
+            _logText.text = sb.ToString();
+            float boxH = 10f + lines * 16f + 10f;
+            _log.sizeDelta = new Vector2(LogW, boxH);
+            _logText.rectTransform.sizeDelta = new Vector2(LogW - 24f, boxH - 16f);
+            Outline(_log, LogW, boxH);
+        }
+
+        /// <summary>A node in a few words: "변형 · 잿불 베기 (범위 +20%)".</summary>
+        static string NodeLine(Hero h, TreeNode n)
+        {
+            switch (n.Kind)
+            {
+                case TreeNodeKind.Skill: return $"<color=#8a8178>스킬 ·</color> {SkillBook.Get(n.SkillId).Name}";
+                case TreeNodeKind.Mod: return $"<color=#8a8178>변형 ·</color> {SkillBook.Get(n.SkillId).Name} <color=#ffd38a>{ModShort(n.Mod)}</color>";
+                case TreeNodeKind.Passive: return $"<color=#8a8178>갈래 보너스 ·</color> {Talents.BranchName(h.ClassId, n.Branch)}";
+                case TreeNodeKind.Key: return $"<color=#8a8178>핵심 특성 ·</color> {Talents.KeystoneName(n.Branch, n.KeyIndex)}";
+                case TreeNodeKind.Evolution:
+                {
+                    var s = SkillBook.Get(n.SkillId);
+                    return $"<color=#8a8178>진화 ·</color> {(s.EvolveTo != null ? SkillBook.Get(s.EvolveTo).Name : s.Name)}";
+                }
+                case TreeNodeKind.Ultimate: return $"<color=#8a8178>궁극기 ·</color> {SkillBook.Get(n.SkillId).Name}";
+                default: return n.Id;
+            }
+        }
+
+        /// <summary>A 1 px warm edge round a box of this size (drawn again when the box is resized).</summary>
+        static void Outline(RectTransform box, float w, float h)
+        {
+            var old = box.Find("outline");
+            if (old != null) UnityEngine.Object.Destroy(old.gameObject);
+            var o = UiKit.Rect(box, "outline", 0f, 0f, w, h);
+            o.SetAsFirstSibling();
+            var c = new Color(1f, 0.83f, 0.5f, 0.45f);
+            UiKit.Fill(o, "edge", 0f, 0f, w, 1f, c);
+            UiKit.Fill(o, "edge", 0f, h - 1f, w, 1f, c);
+            UiKit.Fill(o, "edge", 0f, 0f, 1f, h, c);
+            UiKit.Fill(o, "edge", w - 1f, 0f, 1f, h, c);
+        }
+
+        // ---------- the in-place question (B6 ②③) ----------
+
+        const float AskW = 300f, AskH = 78f;
+        RectTransform _ask;
+        Text _askText, _askYesLabel;
+        Action _askYes;
+
+        void BuildAsk()
+        {
+            _ask = UiKit.Rect(_win, "ask", 0f, 0f, AskW, AskH);
+            var back = _ask.gameObject.AddComponent<Image>();
+            back.color = new Color(0.035f, 0.032f, 0.045f, 1f);
+            Outline(_ask, AskW, AskH);
+            _askText = UiKit.Label(_ask, "", 12f, 9f, AskW - 24f, 36f, 12, TextAnchor.UpperLeft, UiKit.Ink);
+            _askText.lineSpacing = 1.1f;
+            var yes = _ui.Button(_ask, "", 12f, AskH - 28f, 110f, 20f, () => { _ask.gameObject.SetActive(false); _askYes?.Invoke(); });
+            _askYesLabel = yes.GetComponentInChildren<Text>();
+            _ui.Button(_ask, "취소", AskW - 122f, AskH - 28f, 110f, 20f, () => _ask.gameObject.SetActive(false));
+            _ask.gameObject.SetActive(false);
+        }
+
+        /// <summary>Asks in a small box at (x, y) of the window; <paramref name="onYes"/> runs on its first button.</summary>
+        void Ask(string text, string yesLabel, Action onYes, float x, float y)
+        {
+            _askText.text = text;
+            _askYesLabel.text = yesLabel;
+            _askYes = onYes;
+            _ask.anchoredPosition = new Vector2(Mathf.Clamp(x, 8f, W - AskW - 8f), -Mathf.Clamp(y, 30f, H - AskH - 8f));
+            _log.gameObject.SetActive(false);
+            _ask.gameObject.SetActive(true);
+            _ask.SetAsLastSibling();
+        }
+
+        /// <summary>A click on a node. With 자동 분배 on, a node only points stand between asks before turning it off.</summary>
+        void Click(TreeNode n)
+        {
+            _selected = n;
+            var h = _world.Hero;
+            string block = SkillTree.Has(h, n.Id) ? "owned" : SkillTree.Blocker(h, n);
+            if (h.TreeAuto && (block == null || block == "포인트 부족"))
+            {
+                ShowCard();
+                var p = Pos(n);
+                string text = block == null ? "자동 분배가 꺼집니다. 계속할까요?"
+                    : "자동 분배가 꺼집니다. 계속할까요?\n<color=#8a8178>남은 포인트가 없어 초기화 후 투자됩니다</color>";
+                Ask(text, block == null ? "끄고 찍기" : "끄기", () =>
+                {
+                    _world.SetTreeAuto(false);
+                    _world.TakeTreeNode(n.Id);
+                    Changed();
+                }, p.x - AskW / 2f, p.y + 30f > BodyBottom - AskH ? p.y - 30f - AskH : p.y + 30f);
+                return;
+            }
+            if (_world.TakeTreeNode(n.Id)) Changed(); else ShowCard();
         }
 
         /// <summary>Raised after a click changes the tree, so the game saves soon.</summary>
@@ -135,6 +297,8 @@ namespace Lanternkeeper.View
             Visible = v;
             _win.gameObject.SetActive(v);
             if (v) _win.SetAsLastSibling();
+            _ask.gameObject.SetActive(false);
+            _log.gameObject.SetActive(false);
             _stamp = -1;
         }
 
@@ -226,6 +390,7 @@ namespace Lanternkeeper.View
             }
             if (_selected != null && !InTab(_selected, t)) _selected = null;
             _hovered = null;
+            _ask.gameObject.SetActive(false); // it pointed at a node of the tab left behind
             ShowCard();
         }
 
@@ -292,7 +457,7 @@ namespace Lanternkeeper.View
 
             // ---------- 특성 tab: 궁극기 · 핵심 특성 · 갈래 강화, each under its own head ----------
             var trait = _tabRoots[TraitTab];
-            Head(trait, UltHeadY, "궁극기", "통합 레벨 " + SkillBook.UltimateLevel + "부터 · 둘 중 하나만 고릅니다");
+            _ultHead = Head(trait, UltHeadY, "궁극기", $"{LevelWord(_world.Hero, SkillBook.UltimateLevel)}부터 · 둘 중 하나만 고릅니다");
             foreach (var n in t.Nodes)
             {
                 if (n.Kind != TreeNodeKind.Ultimate) continue;
@@ -311,9 +476,8 @@ namespace Lanternkeeper.View
                 UiKit.Label(trait, UltimateLine(n.SkillId), x + 64f, UltTop + 32f, UltW - 74f, 14f, 11, TextAnchor.UpperLeft, UiKit.Dim);
             }
 
-            Head(trait, KeyHeadY, "핵심 특성", "갈래 포인트 " + SkillTree.KeyThreshold[0] + " · " + SkillTree.KeyThreshold[1] + " · " + SkillTree.KeyThreshold[2]
-                + "에서 I · II · III이 열립니다 · 하나에 " + SkillTree.KeyCost + "포인트");
-            Head(trait, PassHeadY, "갈래 강화", "한 칸에 1포인트 · 그 갈래 능력치 +" + SkillTree.PassiveWeight + "단계");
+            Head(trait, KeyHeadY, "핵심 특성", $"갈래 포인트 {SkillTree.KeyThreshold[0]} · {SkillTree.KeyThreshold[1]} · {SkillTree.KeyThreshold[2]}에서 I · II · III이 열립니다 · 하나에 {SkillTree.KeyCost}포인트");
+            Head(trait, PassHeadY, "갈래 보너스", $"칸당 1포인트 · 해당 갈래 능력치 +{SkillTree.PassiveWeight}단계");
             for (int b = 0; b < 3; b++)
             {
                 var bc = Color.Lerp(_branchColor[b], Color.white, 0.35f);
@@ -415,7 +579,7 @@ namespace Lanternkeeper.View
             var ptr = holder.gameObject.AddComponent<UiPointer>();
             ptr.Enter += () => { _hovered = n; ShowCard(); };
             ptr.Exit += () => { if (_hovered == n) { _hovered = null; ShowCard(); } };
-            ptr.LeftClick += () => { _selected = n; if (_world.TakeTreeNode(n.Id)) Changed(); else ShowCard(); };
+            ptr.LeftClick += () => Click(n);
             return nv;
         }
 
@@ -484,12 +648,20 @@ namespace Lanternkeeper.View
         static string ModShort(TreeMod m) => m == TreeMod.Copy ? "분신 +1" : m == TreeMod.Area ? "범위 +20%" : m == TreeMod.Cooldown ? "대기 −15%" : "위력 +20%";
 
         /// <summary>A 특성 section head: the name in gold, what it is about beside it, a rule over it.</summary>
-        static void Head(RectTransform parent, float y, string name, string about)
+        static Text Head(RectTransform parent, float y, string name, string about)
         {
             if (y > UltHeadY) UiKit.Fill(parent, "rule", RowX - 4f, y - 4f, RowW + 8f, 1f, UiKit.Line);
-            UiKit.Label(parent, name + "  <color=#8a8178><size=11>" + about + "</size></color>", 24f, y, RowW - 8f, 16f, 13, TextAnchor.UpperLeft, UiKit.Gold)
-                .horizontalOverflow = HorizontalWrapMode.Overflow;
+            var label = UiKit.Label(parent, HeadText(name, about), 24f, y, RowW - 8f, 16f, 13, TextAnchor.UpperLeft, UiKit.Gold);
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            return label;
         }
+
+        static string HeadText(string name, string about) => name + "  <color=#8a8178><size=11>" + about + "</size></color>";
+
+        Text _ultHead;
+
+        /// <summary>The level a skill waits for, in the HUD's word: "Lv 12" until the first ember, "통합 레벨 12" after it (critique 15: the HUD said Lv 4 while the tree asked for 통합 레벨 6).</summary>
+        static string LevelWord(Hero h, int n) => h.EmberLevel > 0 ? $"통합 레벨 {n}" : $"Lv {n}";
 
         // What each ultimate does, in one line for its card (as the cut-in's lines; the card on the right spells it out).
         static readonly Dictionary<string, string> UltLines = new Dictionary<string, string>
@@ -497,11 +669,11 @@ namespace Lanternkeeper.View
             { "forge_judgment", "일대를 태우고 공명을 채웁니다" },
             { "undying_flame", "8초간 사망 연쇄가 약해지지 않습니다" },
             { "grand_judgment", "일대에 벼락을 내리고 공명을 채웁니다" },
-            { "sanctuary", "8초간 덜 맞고, 맞으면 되받아칩니다" },
+            { "sanctuary", "8초간 받는 피해를 줄이고, 피격 시 반격합니다" },
             { "thunderstorm", "8초간 벼락이 잇따라 떨어집니다" },
             { "hunt_time", "8초간 두 배로 빠르게 몰아칩니다" },
             { "star_collapse", "일대를 무너뜨리고 공명을 채웁니다" },
-            { "eternal_moment", "6초간 고리가 쉬지 않고 돕니다" },
+            { "eternal_moment", "6초간 스킬이 쉬지 않고 돕니다" },
         };
 
         static string UltimateLine(string id)
@@ -520,11 +692,10 @@ namespace Lanternkeeper.View
             var h = _world.Hero;
             if (_classId != h.ClassId) Build();
             float t = Time.unscaledTime;
-            int stamp = h.TreeOrder.Count * 7919 + SkillTree.Points(h) * 31 + (h.TreeAuto ? 1 : 0);
+            int stamp = h.TreeOrder.Count * 7919 + SkillTree.Points(h) * 31 + (h.TreeAuto ? 1 : 0) + h.EmberLevel * 104729;
             foreach (var id in h.TreeOrder) stamp = unchecked(stamp * 31 + id.GetHashCode());
             foreach (var kv in h.SkillUses) stamp = unchecked(stamp * 17 + SkillBook.SkillLevel(kv.Value));
             if (stamp != _stamp) { _stamp = stamp; Refresh(); }
-            if (_resetAskedAt > 0f && Time.unscaledTime - _resetAskedAt > 3f) { _resetAskedAt = -10f; _resetLabel.text = "초기화"; }
             // Takeable nodes breathe softly (four steps a second keeps the canvas calm).
             float pulse = 0.18f + 0.14f * Mathf.Sin(Mathf.Floor(t * 4f) / 4f * 4f);
             foreach (var nv in _nodes)
@@ -536,13 +707,19 @@ namespace Lanternkeeper.View
         {
             var h = _world.Hero;
             int points = SkillTree.Points(h), spent = SkillTree.Spent(h), left = Math.Max(0, points - spent);
-            _title.text = "스킬 트리 · " + SkillBook.ClassName(h.ClassId);
-            _points.text = "남은 포인트 " + (left > 0 ? "<color=#9fd28a>" + left + "</color>" : "<color=#8a8178>0</color>");
+            _title.text = $"스킬 트리 · {SkillBook.ClassName(h.ClassId)}";
+            _points.text = left > 0 ? $"남은 포인트 <color=#9fd28a>{left}</color>" : "남은 포인트 <color=#8a8178>0</color>";
+            if (_ultHead != null) _ultHead.text = HeadText("궁극기", $"{LevelWord(h, SkillBook.UltimateLevel)}부터 · 둘 중 하나만 고릅니다");
             _autoLabel.text = h.TreeAuto ? "자동 분배: 켬" : "자동 분배: 끔";
             _autoLabel.color = h.TreeAuto ? UiKit.Good : UiKit.Dim;
-            _footer.text = h.TreeAuto ? "자동 분배가 포인트를 넣고 있습니다. 칸을 직접 누르면 자동 분배가 꺼집니다."
-                : left > 0 ? "<color=#9fd28a>+</color> 표시가 있는 칸을 누르면 포인트 1을 넣어 배웁니다."
-                : "레벨이 오를 때마다 포인트 1을 받습니다.";
+            // B6 ①: in the head, what 자동 분배 did, and the button that lists it.
+            _autoLine.text = h.TreeAuto ? $"<color=#9fd28a>{spent}포인트</color>를 자동 분배했습니다" : "";
+            _logButton.SetActive(h.TreeAuto);
+            if (!h.TreeAuto) _log.gameObject.SetActive(false);
+            else if (_log.gameObject.activeSelf) FillLog();
+            _footer.text = GlossaryMarks.Mark(h.TreeAuto ? "자동 분배가 포인트를 넣고 있습니다. 칸을 누르면 자동 분배를 끌지 먼저 묻습니다."
+                : left > 0 ? "<color=#9fd28a>+</color> 표시 칸을 누르면 포인트 1을 소모해 습득합니다."
+                : "레벨이 오를 때마다 포인트 1을 받습니다.");
 
             var tree = SkillTree.For(h.ClassId);
             foreach (var (label, status, n) in _rowNames)
@@ -559,7 +736,7 @@ namespace Lanternkeeper.View
                 int have = 0, all = 0;
                 foreach (var n in tree.Nodes)
                     if (n.Kind == TreeNodeKind.Passive && n.Branch == b) { all++; if (SkillTree.Has(h, n.Id)) have++; }
-                _branchPoints[b].text = "갈래 포인트 " + SkillTree.BranchPoints(h, b);
+                _branchPoints[b].text = $"갈래 포인트 {SkillTree.BranchPoints(h, b)}";
                 _passiveCount[b].text = (have == all ? "<color=#ffcf5a>" : have > 0 ? "<color=#e8e0d0>" : "") + have + " / " + all + (have > 0 ? "</color>" : "");
             }
             foreach (var (label, status, n) in _keyLabels)
@@ -601,21 +778,23 @@ namespace Lanternkeeper.View
         static string Status(Hero h, TreeNode n)
         {
             bool ult = n.Kind == TreeNodeKind.Ultimate;
-            if (SkillTree.Has(h, n.Id)) return ult ? "<color=#ffcf5a>선택함</color>" : "<color=#9fd28a>배움</color>";
+            // One word for owned, ultimate or not (critique 8 §2.6: the card said 선택함, its detail 배움); the gold edge marks the pick.
+            if (SkillTree.Has(h, n.Id)) return ult ? "<color=#ffcf5a>습득함</color>" : "<color=#9fd28a>습득함</color>";
             string block = SkillTree.Blocker(h, n);
-            if (block == null) return ult ? "<color=#ffd38a>+ 고를 수 있음</color>" : "<color=#ffd38a>+ 배울 수 있음</color>";
+            if (block == null) return ult ? "<color=#ffd38a>+ 선택 가능</color>" : "<color=#ffd38a>+ 습득 가능</color>";
             // The other one was picked: "포인트 부족" here read as a contradiction (critique 7).
-            if (ult) foreach (var id in h.TreeNodes) if (id.StartsWith("u:", StringComparison.Ordinal)) return "<color=#8a8178>선택 안 함</color>";
+            if (ult) foreach (var id in h.TreeNodes) if (id.StartsWith("u:", StringComparison.Ordinal)) return "<color=#8a8178>미선택</color>";
             if (n.Kind == TreeNodeKind.Key)
             {
                 int at = SkillTree.KeyThreshold[n.KeyIndex];
-                if (SkillTree.BranchPoints(h, n.Branch) < at) return "<color=#d8907a>갈래 " + at + "P 필요</color>";
-                return block == "선행 노드 필요" ? "<color=#d8907a>선행 스킬 필요</color>" : "<color=#8a8178>" + block + "</color>";
+                // Grey, not red: six of these were the loudest thing on the tab (critique 8 §2.6); the lock already says closed.
+                if (SkillTree.BranchPoints(h, n.Branch) < at) return $"<color=#8a8178>{at}포인트 필요</color>"; // the key row already says 갈래 포인트 (critique 13: "4P" vs "포인트")
+                return block == "선행 노드 필요" ? "<color=#d8907a>선행 스킬 필요</color>" : $"<color=#8a8178>{block}</color>";
             }
             int need = n.Kind == TreeNodeKind.Ultimate ? SkillBook.UltimateLevel : SkillBook.Get(n.SkillId).Unlock;
-            if (need > h.IntegratedLevel) return "<color=#d8907a>필요 Lv " + need + "</color>";
-            if (block == "선행 노드 필요") return "<color=#d8907a>윗줄 스킬을 먼저</color>";
-            if (block == "궁극기는 하나만 선택 가능") return "<color=#8a8178>다른 궁극기를 골랐음</color>";
+            if (need > h.IntegratedLevel) return $"<color=#d8907a>{LevelWord(h, need)} 필요</color>"; // one word for the level (critique 13 #19); "Lv" until the first ember (critique 15)
+            if (block == "선행 노드 필요") return "<color=#d8907a>상위 스킬 먼저 필요</color>";
+            if (block == "궁극기는 하나만 선택 가능") return "<color=#8a8178>다른 궁극기 선택됨</color>";
             return "<color=#8a8178>" + block + "</color>";
         }
 
@@ -666,44 +845,51 @@ namespace Lanternkeeper.View
                     name = s.Name;
                     // UX plan B2/B5: the shared skill card - what it does first, then the numbers (two ultimates read alike before).
                     sb.Append(SkillCard.Build(h, s, title: false));
-                    sb.Append("\n<color=#8a8178>배우면 스킬 배치에 넣을 수 있습니다. 통합 레벨 ").Append(s.Unlock).Append("부터.</color>");
+                    // Critique 13: a skill already taken said "배우면 …" (if you learn it).
+                    sb.Append("\n<color=#8a8178>").Append(SkillTree.Has(h, n.Id) ? "" : "배우면 ").Append(LevelWord(h, s.Unlock)).Append("부터 스킬 배치에 넣을 수 있습니다.</color>");
                     break;
                 }
                 case TreeNodeKind.Mod:
-                    name = "변형 · " + SkillBook.Get(n.SkillId).Name;
-                    sb.Append("<color=#ffd38a>").Append(SkillTree.ModText(n.Mod)).Append("</color>\n<color=#8a8178>이 스킬에만 걸립니다.</color>");
+                    name = $"변형 · {SkillBook.Get(n.SkillId).Name}";
+                    sb.Append("<color=#ffd38a>").Append(SkillTree.ModText(n.Mod)).Append("</color>\n<color=#8a8178>이 스킬에만 적용됩니다.</color>");
                     icon = false;
                     break;
                 case TreeNodeKind.Passive:
-                    name = "갈래 강화 · " + Talents.BranchName(h.ClassId, n.Branch);
-                    sb.Append(n.Branch == 0 ? "피해·원소 피해·치명타·공격 속도" : n.Branch == 1 ? "생명력·받는 피해 감소·생명력 재생" : "공명 피해·연쇄 범위·공명 게이지")
-                      .Append("\n<color=#8a8178>이 갈래 능력치 +").Append(SkillTree.PassiveWeight).Append("단계</color>");
+                {
+                    name = $"갈래 보너스 · {Talents.BranchName(h.ClassId, n.Branch)}";
+                    // UX plan B6 ⑥: the real numbers (it said "+5단계" and nothing of what a 단계 was).
+                    int have = h.TalentPoints[n.Branch], step = SkillTree.PassiveWeight;
+                    sb.Append($"<color=#8a8178>1칸 = 능력치 {step}단계</color>");
+                    if (!SkillTree.Has(h, n.Id))
+                        sb.Append($"\n<color=#ffd38a>현재 칸: {BranchGain(n.Branch, have, have + step)}</color>");
+                    sb.Append($"\n<color=#e8e0d0>갈래 합계 ({have / step}칸): {(have > 0 ? BranchGain(n.Branch, 0, have) : "없음")}</color>");
                     icon = false;
                     break;
+                }
                 case TreeNodeKind.Key:
-                    name = "핵심 특성 · " + Talents.KeystoneName(n.Branch, n.KeyIndex);
+                    name = $"핵심 특성 · {Talents.KeystoneName(n.Branch, n.KeyIndex)}";
                     sb.Append("<color=#ffd38a>").Append(Talents.KeystoneText(n.Branch, n.KeyIndex)).Append("</color>")
-                      .Append("\n<color=#8a8178>갈래 포인트 ").Append(SkillTree.BranchPoints(h, n.Branch)).Append(" / ").Append(SkillTree.KeyThreshold[n.KeyIndex]).Append("</color>");
+                      .Append($"\n<color=#8a8178>갈래 포인트 {SkillTree.BranchPoints(h, n.Branch)} / {SkillTree.KeyThreshold[n.KeyIndex]}</color>");
                     icon = false;
                     break;
                 case TreeNodeKind.Evolution:
                 {
                     var s = SkillBook.Get(n.SkillId);
                     var evo = s.EvolveTo != null ? SkillBook.Get(s.EvolveTo) : null;
-                    name = "진화 · " + (evo != null ? evo.Name : s.Name);
-                    sb.Append(s.Name).Append(Josa(s.Name, "이", "가")).Append(" 진화합니다.");
+                    name = $"진화 · {(evo != null ? evo.Name : s.Name)}";
+                    sb.Append($"{s.Name}{Josa(s.Name, "이", "가")} 진화합니다.");
                     string change = evo != null ? GameText.Skill(evo.Id) : null;
                     if (!string.IsNullOrEmpty(change)) sb.Append("\n<color=#e8e0d0>").Append(change).Append("</color>");
-                    sb.Append("\n<color=#a8d0ff>숙련 ").Append(SkillTree.MasteryOf(h, s.Id)).Append(" / ").Append(SkillTree.EvoMastery).Append("</color>");
+                    sb.Append($"\n<color=#a8d0ff>숙련 {SkillTree.MasteryOf(h, s.Id)} / {SkillTree.EvoMastery}</color>");
                     break;
                 }
                 default:
                 {
                     var s = SkillBook.Get(n.SkillId);
-                    name = "궁극기 · " + s.Name;
+                    name = $"궁극기 · {s.Name}";
                     // What it does, like any skill (loop 1: both ultimates said the same charge sentence and nothing else).
-                    sb.Append(SkillCard.Build(h, s, title: false))
-                      .Append("\n<color=#8a8178>스킬이 한 바퀴 돌 때마다 차오릅니다. 둘 중 하나만 고를 수 있습니다.</color>");
+                    sb.Append(SkillCard.Build(h, s, title: false, hideUnpracticed: true))
+                      .Append("\n<color=#8a8178>스킬이 한 바퀴 돌 때마다 차오릅니다. 둘 중 하나만 선택할 수 있습니다.</color>");
                     break;
                 }
             }
@@ -716,13 +902,14 @@ namespace Lanternkeeper.View
                 if (parent != null && parent.Kind == TreeNodeKind.Skill)
                 {
                     string pn = SkillBook.Get(parent.SkillId).Name;
-                    block = "먼저 「" + pn + "」" + Josa(pn, "을", "를") + " 배워야 합니다";
+                    block = $"먼저 「{pn}」{Josa(pn, "을", "를")} 배워야 합니다";
                 }
             }
-            sb.Append("\n\n").Append(taken ? "<color=#9fd28a>배움</color>" : block == null ? "<color=#ffd38a>클릭하면 배웁니다 · " + n.Cost + "포인트</color>" : "<color=#ff8a7a>" + block + "</color>");
-            if (!taken && h.TreeAuto && block == null) sb.Append("\n<color=#8a8178>직접 찍으면 자동 분배가 꺼집니다</color>");
+            // The row already says 습득함 (critique 12 #23): a taken node's card does not say it again.
+            if (!taken) sb.Append("\n\n").Append(block == null ? $"<color=#ffd38a>클릭해 습득 · {n.Cost}포인트</color>" : $"<color=#ff8a7a>{block}</color>");
+            if (!taken && h.TreeAuto && block == null) sb.Append("\n<color=#8a8178>직접 투자하면 자동 분배가 꺼집니다</color>");
             _cardName.text = name;
-            _cardBody.text = sb.ToString();
+            _cardBody.text = GlossaryMarks.Mark(sb.ToString()); // P2-34: the card's words, underlined and pointed at; the name above stays plain
             _cardIcon.enabled = icon;
             _cardWell.enabled = icon;
             if (icon) _cardIcon.sprite = _ui.Catalog.Get(IconFor(n));
@@ -730,6 +917,42 @@ namespace Lanternkeeper.View
             _cardName.rectTransform.anchoredPosition = new Vector2(icon ? CardX + 94f : CardX + 12f, -74f);
             _cardName.rectTransform.sizeDelta = new Vector2(icon ? CardW - 124f : CardW - 42f, 40f);
             _cardBody.rectTransform.anchoredPosition = new Vector2(CardX + 12f, icon ? -156f : -100f);
+        }
+
+        /// <summary>
+        /// What a branch's 단계 <paramref name="from"/>..<paramref name="to"/> add, in numbers ("피해 +4% · 원소 피해 +3% …"):
+        /// read off <see cref="Talents.Apply"/> on two bare heroes, so the card can never drift from the sim.
+        /// </summary>
+        static string BranchGain(int branch, int from, int to)
+        {
+            Hero Bare(int steps)
+            {
+                var b = new Hero();
+                b.Stats.MaxHp = 1f;
+                b.Stats.AttackSpeed = 1f;
+                b.TalentPoints[branch] = steps;
+                Talents.Apply(b);
+                return b;
+            }
+            var a = Bare(from);
+            var z = Bare(to);
+            var parts = new List<string>();
+            void Add(string what, float delta, string unit = "%")
+            {
+                if (Mathf.Abs(delta) < 1e-6f) return;
+                parts.Add((what + " +" + (delta * 100f).ToString("0.##") + unit).Replace(' ', ' ')); // a stat never splits across lines
+            }
+            Add("피해", z.Derived.DamagePct - a.Derived.DamagePct);
+            Add("원소 피해", z.Derived.EmberPct - a.Derived.EmberPct);
+            Add("치명타 확률", z.Derived.CritChance - a.Derived.CritChance);
+            Add("공격 속도", z.Stats.AttackSpeed / a.Stats.AttackSpeed - 1f);
+            Add("생명력", z.Stats.MaxHp - a.Stats.MaxHp);
+            Add("받는 피해 감소", z.Derived.DamageReduction - a.Derived.DamageReduction);
+            Add("생명력 재생", z.Derived.RegenPctPerSec - a.Derived.RegenPctPerSec, "%/초");
+            Add("공명 피해", z.Derived.ResonancePct - a.Derived.ResonancePct);
+            Add("연쇄 범위", z.Derived.ChainRadiusPct - a.Derived.ChainRadiusPct);
+            Add("공명 게이지", z.GaugeRate - a.GaugeRate);
+            return string.Join(" · ", parts);
         }
 
         /// <summary>The Korean particle by the last syllable: 받침 → <paramref name="with"/> (이/을/은), none → <paramref name="without"/>.</summary>
@@ -744,11 +967,11 @@ namespace Lanternkeeper.View
         {
             switch (e)
             {
-                case Element.Ember: return "잿불";
-                case Element.Frost: return "서리";
-                case Element.Shock: return "전격";
-                case Element.Rot: return "부패";
-                case Element.Void: return "공허";
+                case Element.Ember: return "화염";
+                case Element.Frost: return "냉기";
+                case Element.Shock: return "번개";
+                case Element.Rot: return "독";
+                case Element.Void: return "암흑";
                 default: return "무속성";
             }
         }

@@ -12,7 +12,7 @@ namespace Lanternkeeper.View
     /// </summary>
     public sealed class CharacterPanel
     {
-        const float W = 420f, H = 540f; // critique 5 P0: at 590 its foot covered the life orb and the skill bar
+        const float W = UiKit.PanelW, H = UiKit.WindowH; // the 패널 size on the shared top edge (E3)
         readonly SimWorld _world;
         readonly RectTransform _win;
         readonly Text _title, _head, _dps, _hp, _left, _leftValues, _right, _rightValues, _explain;
@@ -24,36 +24,44 @@ namespace Lanternkeeper.View
         public CharacterPanel(UiKit ui, SimWorld world)
         {
             _world = world;
-            _win = ui.Window("Character Panel", W, H, "능력치", Toggle, out _title, "ui/ui2_window_iron");
-            _win.anchoredPosition = new Vector2(-232f, UiKit.Lift(H)); // the left half; the inventory takes the right
+            _win = ui.Window("Character Panel", UiKit.WindowSize.Panel, "능력치", Toggle, out _title,
+                help: "영웅의 능력치를 한곳에 모았습니다. 줄에 마우스를 올리면 아래 칸에 설명이 표시됩니다.");
+            _win.anchoredPosition = new Vector2(-232f, _win.anchoredPosition.y); // the left half; the inventory takes the right
 
+            // 504 tall now (E3): the head, the big pair and the explain bar each give up a few pixels to the columns.
             _head = UiKit.Label(_win, "", 16f, 34f, W - 32f, 30f, 12, TextAnchor.UpperLeft, UiKit.Ink);
-            UiKit.Fill(_win, "xp back", 16f, 68f, W - 32f, 4f, new Color(0f, 0f, 0f, 0.7f));
-            _xp = UiKit.Fill(_win, "xp", 16f, 68f, 0f, 4f, new Color(1f, 0.74f, 0.32f, 0.95f));
+            UiKit.Fill(_win, "xp back", 16f, 70f, W - 32f, 4f, new Color(0f, 0f, 0f, 0.7f));
+            _xp = UiKit.Fill(_win, "xp", 16f, 70f, 0f, 4f, new Color(1f, 0.74f, 0.32f, 0.95f));
 
             // the two numbers a hunter asks first, big
-            UiKit.Fill(_win, "card", 12f, 80f, W - 24f, 58f, new Color(0f, 0f, 0f, 0.3f));
-            UiKit.Label(_win, "초당 피해 (예상)", 24f, 84f, 180f, 14f, 12, TextAnchor.UpperLeft, UiKit.Dim);
-            _dps = UiKit.Label(_win, "", 24f, 100f, 180f, 32f, 28, TextAnchor.UpperLeft, UiKit.Gold, title: true);
-            UiKit.Label(_win, "생명력", W / 2f + 8f, 84f, 180f, 14f, 12, TextAnchor.UpperLeft, UiKit.Dim);
-            _hp = UiKit.Label(_win, "", W / 2f + 8f, 100f, 180f, 32f, 28, TextAnchor.UpperLeft, new Color(1f, 0.55f, 0.5f), title: true);
+            // 12-02 (1202_polish_gear.md): a carved plate with a soft light behind each number, not a flat black strip.
+            PanelDress.Plate(_win, "card", 12f, 80f, W - 24f, 50f, 0.4f);
+            PanelDress.Halo(ui, _win, "dps glow", 4f, 88f, 200f, 46f, UiKit.Gold, 0.12f);
+            PanelDress.Halo(ui, _win, "hp glow", W / 2f - 12f, 88f, 200f, 46f, new Color(1f, 0.35f, 0.3f), 0.12f);
+            UiKit.Fill(_win, "card rule", W / 2f, 86f, 1f, 38f, UiKit.Line);
+            UiKit.Label(_win, "초당 피해 (예상)", 24f, 83f, 180f, 14f, 12, TextAnchor.UpperLeft, UiKit.Dim);
+            _dps = UiKit.Label(_win, "", 24f, 98f, 180f, 28f, 24, TextAnchor.UpperLeft, UiKit.Gold, title: true);
+            UiKit.Label(_win, "생명력", W / 2f + 8f, 83f, 180f, 14f, 12, TextAnchor.UpperLeft, UiKit.Dim);
+            _hp = UiKit.Label(_win, "", W / 2f + 8f, 98f, 180f, 28f, 24, TextAnchor.UpperLeft, new Color(1f, 0.55f, 0.5f), title: true);
 
             // two columns of blocks
             float cw = (W - 48f) / 2f;
             // Labels in light beige: dark grey on the dark plate was hard to read (UX loop 2 #19).
             var labelInk = new Color(0.784f, 0.753f, 0.659f);
-            _left = UiKit.Label(_win, "", 16f, 148f, cw, 340f, 12, TextAnchor.UpperLeft, labelInk);
+            const float ColTop = 138f, ColH = 314f;
+            _left = UiKit.Label(_win, "", 16f, ColTop, cw, ColH, 12, TextAnchor.UpperLeft, labelInk);
             _left.raycastTarget = true;
-            _leftValues = UiKit.Label(_win, "", 16f, 148f, cw, 340f, 12, TextAnchor.UpperRight, UiKit.Ink);
-            _right = UiKit.Label(_win, "", 32f + cw, 148f, cw, 340f, 12, TextAnchor.UpperLeft, labelInk);
+            _leftValues = UiKit.Label(_win, "", 16f, ColTop, cw, ColH, 12, TextAnchor.UpperRight, UiKit.Ink);
+            _right = UiKit.Label(_win, "", 32f + cw, ColTop, cw, ColH, 12, TextAnchor.UpperLeft, labelInk);
             _right.raycastTarget = true;
-            _rightValues = UiKit.Label(_win, "", 32f + cw, 148f, cw, 340f, 12, TextAnchor.UpperRight, UiKit.Ink);
-            // 0.95 (was 1.05): with five element lines (F2) and three cards the left column runs 22 lines in 340.
+            _rightValues = UiKit.Label(_win, "", 32f + cw, ColTop, cw, ColH, 12, TextAnchor.UpperRight, UiKit.Ink);
+            // 0.95 (was 1.05): with five element lines (F2) and three cards the left column runs 22 lines.
             foreach (var t in new[] { _left, _leftValues, _right, _rightValues }) t.lineSpacing = 0.95f;
-            UiKit.Fill(_win, "column rule", W / 2f, 150f, 1f, 330f, UiKit.Line);
+            UiKit.Fill(_win, "column rule", W / 2f, ColTop + 2f, 1f, ColH - 10f, UiKit.Line);
             // UX plan C2: every line explains itself - hover a line and its meaning shows in this bar (Diablo II's way).
-            UiKit.Fill(_win, "explain back", 12f, H - 58f, W - 24f, 48f, new Color(0f, 0f, 0f, 0.35f));
-            _explain = UiKit.Label(_win, "", 20f, H - 54f, W - 40f, 42f, 12, TextAnchor.UpperLeft, UiKit.Ink);
+            PanelDress.Plate(_win, "explain back", 12f, H - 50f, W - 24f, 42f, 0.35f);
+            _explain = UiKit.Label(_win, "", 20f, H - 46f, W - 40f, 36f, 12, TextAnchor.UpperLeft, UiKit.Ink);
+            GlossaryHint.Attach(ui, _explain, hover: false); // P2-34: the pointer is on the stat line, so Alt lists the words (see Tooltip)
             Show(false);
         }
 
@@ -85,7 +93,7 @@ namespace Lanternkeeper.View
             string Stat(Stat s) => SkillCard.Tail(GameText.Stat(s));
             switch (line)
             {
-                case "공격력": return "모든 스킬 피해의 바탕입니다. 무기의 공격력과 레벨로 오릅니다.";
+                case "공격력": return "모든 스킬 피해의 기준입니다. 무기 공격력과 레벨에 따라 오릅니다.";
                 case "피해 증가": return Stat(Sim.Stat.DamagePct);
                 case "공격 속도": return Stat(Sim.Stat.AttackSpeedPct);
                 case "치명타 확률": return Stat(Sim.Stat.CritChancePct);
@@ -93,24 +101,24 @@ namespace Lanternkeeper.View
                 case "생명력": return Stat(Sim.Stat.MaxHp);
                 case "받는 피해 감소": return Stat(Sim.Stat.DamageReductionPct);
                 case "초당 생명력 회복": return Stat(Sim.Stat.RegenPct);
-                case "잿불 피해": return Stat(Sim.Stat.EmberPct);
-                case "서리 피해": return Stat(Sim.Stat.FrostPct);
-                case "전격 피해": return Stat(Sim.Stat.ShockPct);
-                case "부패 피해": return Stat(Sim.Stat.RotPct);
-                case "공허 피해": return Stat(Sim.Stat.VoidPct);
+                case "화염 피해": return Stat(Sim.Stat.EmberPct);
+                case "냉기 피해": return Stat(Sim.Stat.FrostPct);
+                case "번개 피해": return Stat(Sim.Stat.ShockPct);
+                case "독 피해": return Stat(Sim.Stat.RotPct);
+                case "암흑 피해": return Stat(Sim.Stat.VoidPct);
                 case "스킬 범위": return Stat(Sim.Stat.AreaPct);
                 case "사거리": return Stat(Sim.Stat.RangePct);
                 case "투사체 및 분신": return Stat(Sim.Stat.ProjectileCount);
                 case "재사용 대기시간": return Stat(Sim.Stat.CooldownPct);
                 case "공명 피해": return Stat(Sim.Stat.ResonancePct);
-                case "사망 연쇄 횟수": return "적이 죽으며 옆의 적에게 터지는 사망 연쇄가 이어지는 최대 횟수입니다. 아이템 옵션 '사망 연쇄 최대 횟수'와 같은 값입니다.";
+                case "사망 연쇄 횟수": return "적이 죽으며 옆 적에게 터지는 사망 연쇄의 최대 횟수입니다. 장비 옵션 '사망 연쇄 최대 횟수'와 같습니다.";
                 case "이동 속도": return Stat(Sim.Stat.MoveSpeedPct);
                 case "경험치 획득": return Stat(Sim.Stat.XpPct);
                 case "마법 아이템 발견": return Stat(Sim.Stat.MagicFindPct);
-                case "통합 레벨": return "레벨 + 잔불 레벨입니다. 스킬 칸·보조 문양·궁극기가 열리는 기준입니다.";
-                case "잔불 레벨": return "환생할 때 쌓인 경험치가 바뀐 영구 레벨입니다. 환생해도 사라지지 않습니다.";
-                case "심지 레벨": return "통합 레벨 100 뒤로 모든 캐릭터가 함께 올리는 끝없는 레벨입니다.";
-                case "환생": return "레벨을 1로 되돌리는 대신 잔불 레벨을 얻은 횟수입니다.";
+                case "통합 레벨": return "레벨과 잔불 레벨의 합입니다. 스킬 칸·보조 문양·궁극기가 열리는 기준입니다.";
+                case "잔불 레벨": return "환생할 때 쌓인 경험치가 바뀐 영구 레벨입니다. 환생해도 유지됩니다.";
+                case "심지 레벨": return "통합 레벨 100 이후 모든 캐릭터가 함께 올리는 끝없는 레벨입니다.";
+                case "환생": return "레벨을 1로 되돌리고 잔불 레벨을 얻은 횟수입니다.";
             }
             foreach (var id in h.Augments)
             {
@@ -141,7 +149,8 @@ namespace Lanternkeeper.View
             {
                 _hoverLine = line;
                 string text = line != null ? Explain(line, h) : null;
-                _explain.text = text != null ? "<color=#ffcf5a>" + line + "</color>  " + text : "<color=#8a8178>줄에 마우스를 올리면 뜻이 여기에 나옵니다.</color>";
+                _explain.text = text != null ? "<color=#ffcf5a>" + line + "</color>  " + GlossaryMarks.Mark(text) : "<color=#8a8178>줄에 마우스를 올리면 설명이 여기에 표시됩니다.</color>";
+                GlossaryHint.Tooltip(_explain.rectTransform, _explain.text);
             }
             int stamp = unchecked(h.Level * 7919 + h.Xp + Mathf.RoundToInt(h.Stats.MaxHp) * 31 + Mathf.RoundToInt(h.Stats.Damage * 10f) * 17
                 + h.EmberLevel * 13 + h.WickLevel * 11 + h.Rebirths * 5 + Mathf.RoundToInt(h.Stats.AttackSpeed * 100f) + h.Augments.Count * 101);
@@ -149,20 +158,20 @@ namespace Lanternkeeper.View
             _stamp = stamp;
             var d = h.Derived;
 
-            _title.text = "능력치 · " + SkillBook.ClassName(h.ClassId);
+            _title.text = $"능력치 · {SkillBook.ClassName(h.ClassId)}";
             // 성장 in the head line (11-24: with five element lines the columns overflowed): 통합 레벨 when it differs, then
             // 잔불 · 심지 · 환생 when there are any.
-            _head.text = "<color=#ffcf5a>" + SkillBook.ClassName(h.ClassId) + "</color>   레벨 " + h.Level
+            _head.text = $"<color=#ffcf5a>{SkillBook.ClassName(h.ClassId)}</color>   레벨 {h.Level}"
                 + "<color=#9a948c>"
-                + (h.IntegratedLevel != h.Level ? "  · 통합 " + h.IntegratedLevel : "")
-                + (h.EmberLevel > 0 ? "  · 잔불 " + h.EmberLevel : "")
-                + (h.WickLevel > 0 ? "  · 심지 " + h.WickLevel : "")
-                + (h.Rebirths > 0 ? "  · 환생 " + h.Rebirths + "회" : "")
+                + (h.IntegratedLevel != h.Level ? $"  · 통합 {h.IntegratedLevel}" : "")
+                + (h.EmberLevel > 0 ? $"  · 잔불 {h.EmberLevel}" : "")
+                + (h.WickLevel > 0 ? $"  · 심지 {h.WickLevel}" : "")
+                + (h.Rebirths > 0 ? $"  · 환생 {h.Rebirths}회" : "")
                 + "</color>"
-                + "\n<color=#8a8178>경험치 " + h.Xp.ToString("N0") + " / " + h.XpToNext.ToString("N0") + "</color>";
+                + $"\n<color=#8a8178>경험치 {DamageNumbers.Display(h.Xp)} / {DamageNumbers.Display(h.XpToNext)}</color>";
             _xp.rectTransform.sizeDelta = new Vector2(Mathf.Round((W - 32f) * Mathf.Clamp01((float)h.Xp / Mathf.Max(1, h.XpToNext))), 4f);
-            _dps.text = HeroStats.Dps(h).ToString("N0");
-            _hp.text = h.Stats.MaxHp.ToString("N0");
+            _dps.text = DamageNumbers.Display(HeroStats.Dps(h));
+            _hp.text = DamageNumbers.Display(h.Stats.MaxHp);
 
             var l = new StringBuilder(); var lv = new StringBuilder();
             var r = new StringBuilder(); var rv = new StringBuilder();
@@ -174,22 +183,22 @@ namespace Lanternkeeper.View
             Head(l, lv, "공격");
             Row(l, lv, "공격력", h.Stats.Damage.ToString("0.#"), true);
             Row(l, lv, "피해 증가", Pct(d.DamagePct), d.DamagePct > 0f);
-            Row(l, lv, "공격 속도", h.Stats.AttackSpeed.ToString("0.##") + "/초", true);
+            Row(l, lv, "공격 속도", $"{h.Stats.AttackSpeed.ToString("0.##")}/초", true);
             Row(l, lv, "치명타 확률", (d.CritChance * 100f).ToString("0.#") + "%", d.CritChance > 0.05f);
             Row(l, lv, "치명타 피해", "×" + d.CritMult.ToString("0.##"), d.CritMult > 1.5f);
             Gap(l, lv);
             Head(l, lv, "방어");
-            Row(l, lv, "생명력", h.Stats.MaxHp.ToString("N0"), true);
+            Row(l, lv, "생명력", DamageNumbers.Display(h.Stats.MaxHp), true);
             Row(l, lv, "받는 피해 감소", (d.DamageReduction * 100f).ToString("0") + "%", d.DamageReduction > 0f);
             Row(l, lv, "초당 생명력 회복", (d.RegenPctPerSec * 100f).ToString("0.#") + "%", d.RegenPctPerSec > 0f);
             Gap(l, lv);
             Head(l, lv, "원소");
             // One set of element names everywhere (UX audit #8: items said 잿불/서리/전격, this panel 화염/냉기/번개).
-            Row(l, lv, "잿불 피해", Pct(d.EmberPct), d.EmberPct > 0f);
-            Row(l, lv, "서리 피해", Pct(d.FrostPct), d.FrostPct > 0f);
-            Row(l, lv, "전격 피해", Pct(d.ShockPct), d.ShockPct > 0f);
-            Row(l, lv, "부패 피해", Pct(d.RotPct), d.RotPct > 0f); // 11-24 F2: all five elements
-            Row(l, lv, "공허 피해", Pct(d.VoidPct), d.VoidPct > 0f);
+            Row(l, lv, "화염 피해", Pct(d.EmberPct), d.EmberPct > 0f);
+            Row(l, lv, "냉기 피해", Pct(d.FrostPct), d.FrostPct > 0f);
+            Row(l, lv, "번개 피해", Pct(d.ShockPct), d.ShockPct > 0f);
+            Row(l, lv, "독 피해", Pct(d.RotPct), d.RotPct > 0f); // 11-24 F2: all five elements
+            Row(l, lv, "암흑 피해", Pct(d.VoidPct), d.VoidPct > 0f);
 
             Head(r, rv, "스킬");
             Row(r, rv, "스킬 범위", Pct(d.AreaPct), d.AreaPct > 0f);
@@ -205,14 +214,15 @@ namespace Lanternkeeper.View
             Row(r, rv, "마법 아이템 발견", Pct(d.MagicFindPct / 100f), d.MagicFindPct > 0f);
             Gap(r, rv);
             // The cards in the right column now that 성장 lives in the head line (the left one holds five element lines).
-            Head(r, rv, "증강 카드 (" + h.Augments.Count + " / " + Augments.SlotsAt(h.Level) + ")");
+            int augSlots = Augments.SlotsAt(h.Level, h.IntegratedLevel);
+            Head(r, rv, augSlots == 0 ? $"증강 카드 (Lv {Augments.FirstSlotLevel}에 첫 칸)" : $"증강 카드 ({h.Augments.Count} / {augSlots})");
             foreach (var id in h.Augments)
             {
                 var a = Augments.Get(id);
                 if (a == null) continue;
                 string col = a.Tier == AugTier.Prism ? "#d8b4ff" : a.Tier == AugTier.Gold ? "#ffcf5a" : "#cdd6e6";
                 r.Append("<color=" + col + ">" + a.Name + "</color>").Append('\n');
-                rv.Append("<color=#8a8178>" + Augments.TierName(a.Tier) + " 등급</color>").Append('\n');
+                rv.Append($"<color=#8a8178>{Augments.TierName(a.Tier)} 등급</color>").Append('\n');
             }
             _left.text = l.ToString().TrimEnd('\n');
             _leftValues.text = lv.ToString().TrimEnd('\n');

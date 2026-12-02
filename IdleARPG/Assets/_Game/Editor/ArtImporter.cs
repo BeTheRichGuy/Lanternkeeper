@@ -17,7 +17,13 @@ namespace Lanternkeeper.EditorTools
         public const string CatalogPath = "Assets/_Game/Data/SpriteCatalog.asset";
         public const string Dest = "Assets/_Game/Art/PixelLab";
         public static readonly string[] Dirs = { "south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west" };
-        static readonly string[] Anims = { "idle", "walk", "attack", "hurt", "death" };
+        // spin: 잿불기사 휠윈드, blade held high. skill_*: the PixelLab skill motions (3 per class, docs/design/1124_skill_motions.md);
+        // skill_whirl is left out (the lantern drops out mid-turn in most facings, and the 휠윈드 already plays spin).
+        static readonly string[] Anims = { "idle", "walk", "attack", "hurt", "death", "spin",
+            "skill_heat", "skill_thorn", "skill_taunt", "skill_aura", "skill_barrier",
+            "skill_chain", "skill_trap", "skill_blades", "skill_timestop", "skill_meteor", "skill_blessing",
+            // 11-25 new skill motions (1124_skill_motions.md 6-2): ash jump_slam, star cast_big, wind roll, oath charge.
+            "jump_slam", "cast_big", "roll", "charge" };
         static readonly HashSet<string> LoopAnims = new HashSet<string> { "idle", "walk" };
 
         /// <summary>Catalog key → PixelLab character folder. Hero variants are 희승's picks (ASSETS.md, 2026-11-19).</summary>

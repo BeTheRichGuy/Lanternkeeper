@@ -17,8 +17,13 @@ namespace Lanternkeeper.View
         /// <summary>Set by GameBootstrap's late preview: saving is off for the rest of this run.</summary>
         public bool Previewing;
 
-        /// <summary>Test builds only: its shortcuts grant levels and legendaries into the save. Off before release.</summary>
+        /// <summary>Test builds only: its shortcuts grant levels and legendaries into the save. Off in a release build
+        /// (Editor/ReleaseBuild.cs builds with LK_RELEASE).</summary>
+#if LK_RELEASE
+        public const bool Enabled = false;
+#else
         public const bool Enabled = true;
+#endif
 
         public DebugPanel(Transform camera, SimWorld world, SpriteCatalog catalog, Material material)
         {
@@ -119,8 +124,9 @@ namespace Lanternkeeper.View
             sb.Append("<color=#ffd38a>[0]</color>  이 막의 보스 층으로\n");
             sb.Append("<color=#ffd38a>[7]</color>  레벨 +5\n");
             sb.Append("<color=#ffd38a>[8]</color>  전설 장비 3개\n");
-            sb.Append("<color=#ffd38a>[9]</color>  고리 스킬 숙련 +5\n");
+            sb.Append("<color=#ffd38a>[9]</color>  배치 스킬 숙련 +5\n");
             sb.Append("<color=#ffd38a>[P]</color>  후반 미리보기 (저장 안 함, 다시 켜면 원래대로)");
+            sb.Append("\n<color=#ffd38a>[E]</color>  이야기 장면 보기 (여는 글 → 막 VI 끝 → 마지막 단계, 누를 때마다 다음)");
             _text.text = sb.ToString();
         }
     }

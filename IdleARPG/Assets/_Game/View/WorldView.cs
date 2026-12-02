@@ -18,6 +18,8 @@ namespace Lanternkeeper.View
         readonly SpriteCatalog _catalog;
         readonly Material _material, _litMaterial, _floorMat, _wallMat;
         public readonly LightRig Lights;
+        /// <summary>11-25: the town's own pictures (TownView), built in place of a floor's decor while the hero is home.</summary>
+        public TownView Town;
         /// <summary>Floor fog per act (rendering report §3.2 대기), lit so it shows only where light reaches.</summary>
         public readonly FogView Fog;
 
@@ -109,6 +111,11 @@ namespace Lanternkeeper.View
             { "blizzard_wraith",   (new Color(0.9f, 0.97f, 1f), 1.0f) },
             { "frost_lord_knight", (new Color(0.78f, 0.9f, 1f), 1.3f) },
             { "giant_in_ice",      (new Color(0.8f, 0.93f, 1f), 1.1f) },
+            // 11-25 E3 악몽 네메시스 (tiers 25/50/75/100): act bosses' bodies, told apart by tint and size (no new art).
+            { "nemesis_mother",    (new Color(1f, 0.82f, 0.88f), 1.3f) },
+            { "nemesis_promise",   (new Color(0.62f, 0.6f, 0.62f), 1.35f) },
+            { "nemesis_song",      (new Color(0.75f, 0.95f, 1f), 1.35f) },
+            { "nemesis_swallower", (new Color(0.5f, 0.4f, 0.36f), 1.5f) },
         };
 
         /// <summary>Stand-ins that borrow a closer silhouette than the ghoul.</summary>
@@ -137,6 +144,8 @@ namespace Lanternkeeper.View
             { "frost_wanderer", "enemy/fallen_pilgrim" }, { "icicle_spider", "enemy/void_crawler" }, { "frozen_choir", "enemy/choir_wraith" },
             { "icemail_soldier", "enemy/bone_shieldbearer" }, { "frost_bear", "enemy/forge_hound" }, { "blizzard_wraith", "enemy/wraith" },
             { "frost_lord_knight", "enemy/guild_enforcer" }, { "giant_in_ice", "enemy/molten_giant" },
+            { "nemesis_mother", "enemy/pulse_lord" }, { "nemesis_promise", "enemy/giant_in_ice" }, { "nemesis_song", "enemy/dead_star_apostle" },
+            { "nemesis_swallower", "enemy/gravelord" },
         };
 
         static readonly int FlashId = Shader.PropertyToID("_Flash"), DissolveId = Shader.PropertyToID("_Dissolve"), RimId = Shader.PropertyToID("_RimColor");
@@ -144,6 +153,7 @@ namespace Lanternkeeper.View
         sealed class UnitView
         {
             public SpriteRenderer Sr, Shadow, Ring;
+            public MeshRenderer Plate; // an elite's affix words (critique 12 #21: hidden over the HUD menu)
             public string Key;
             public Color Tint = Color.white;
             public float BaseScale = 1f;
@@ -162,19 +172,27 @@ namespace Lanternkeeper.View
             /// <summary>재기획 §4.3 대상 국소 정지: seconds the unit's animation holds on the hit frame, jittering a pixel.</summary>
             public float Freeze;
             public bool Boss;
+            /// <summary>11-25 party: the hero the player follows in a dungeon — it stands on a lantern-gold ring.</summary>
+            public bool Leader;
+            /// <summary>The leader's lantern-gold diamond over its head (with its dark outline), drawn over the effects.</summary>
+            public SpriteRenderer Marker, MarkerBack;
             /// <summary>The status worn (PVFX loop: burning, frozen, poisoned, stunned) and how long it has played.</summary>
             public SpriteRenderer Status;
             public string StatusId;
             public float StatusT;
             public string Anim = "idle";
             public float AnimT, AnimSpeed = 1f;
+            /// <summary>Seconds a one-shot keeps its last frame before idle/walk take over (a cast pose held).</summary>
+            public float AnimHold;
             public bool AnimLoop = true, AnimDone;
             public float Phase;
+            /// <summary>A hero's cast rhythm (each party hero swings to its own casts): the last cast, the smoothed gap.</summary>
+            public float LastCast = -10f, CastGap = 0.66f;
 
             public void Play(string anim, bool loop, float speed = 1f)
             {
                 if (anim == Anim && loop && AnimLoop) return;
-                Anim = anim; AnimLoop = loop; AnimSpeed = speed; AnimT = 0f; AnimDone = false;
+                Anim = anim; AnimLoop = loop; AnimSpeed = speed; AnimT = 0f; AnimDone = false; AnimHold = 0f;
             }
         }
         readonly Dictionary<int, UnitView> _units = new Dictionary<int, UnitView>();
@@ -199,7 +217,99 @@ namespace Lanternkeeper.View
         float _slowFrom = 1f;
 
         float _hitSlowReadyAt, _hitSlow = 1f, _hitSlowLeft;
-        float _lastHeroCast = -10f, _castGap = 0.66f;
+
+        /// <summary>
+        /// Skill → its own motion (docs/design/1124_skill_motions.md 6-1): only skills on a 5 s+ cooldown or with a big
+        /// effect (buffs, auras, fields, traps, ultimates), since a 0.9 s motion on the short ones would be cut by the
+        /// next cast every time. Keyed by the base skill, so evolutions share it. Speed fits the cast; hold keeps the last
+        /// frame (a raised hand, a planted shield) a moment longer. Anything else, or a class without the motion, swings.
+        /// </summary>
+        static readonly Dictionary<string, (string anim, float speed, float hold)> SkillMotions = new Dictionary<string, (string, float, float)>
+        {
+            // 잿불기사. jump_slam (11-25): on 잿더미 도약 the slam frame (5th) lands with the 0.38 s arc (5 frames / 10 fps / 1.3);
+            // the heavy single hits, the fissure and the ultimate hop and slam in place.
+            ["ash_leap"] = ("jump_slam", 1.3f, 0.1f), ["forge_strike"] = ("jump_slam", 1.3f, 0f), ["fissure"] = ("jump_slam", 1.3f, 0f),
+            ["forge_judgment"] = ("jump_slam", 1f, 0.2f),
+            ["heat_absorb"] = ("skill_heat", 1.2f, 0f), ["frostfire_aura"] = ("skill_heat", 1.3f, 0f),
+            ["thorn_mail"] = ("skill_thorn", 1.3f, 0f), ["molten_heart"] = ("skill_thorn", 1.3f, 0f),
+            // 서약기사
+            ["rallying_cry"] = ("skill_taunt", 1.2f, 0f), ["martyr_chains"] = ("skill_taunt", 1.3f, 0f), ["consecrate"] = ("skill_taunt", 1.3f, 0f),
+            ["warding_sigil"] = ("skill_taunt", 1.3f, 0f), ["sanctuary"] = ("skill_taunt", 1f, 0.3f),
+            ["hallowed_aura"] = ("skill_aura", 1.3f, 0f), ["unbroken_vow"] = ("skill_aura", 1.2f, 0.2f), ["bell_of_judgment"] = ("skill_aura", 1.2f, 0f),
+            ["heaven_spears"] = ("skill_aura", 1.4f, 0f), ["grand_judgment"] = ("skill_aura", 1f, 0.3f),
+            ["oath_barrier"] = ("skill_barrier", 1.3f, 0.2f), ["grace_echo"] = ("skill_barrier", 1.4f, 0f),
+            ["holy_charge"] = ("charge", 2.4f, 0.1f), // 11-25: shield-first rush; the stride frames fill the 0.28 s dash
+            // 바람사냥꾼
+            ["whirling_blades"] = ("skill_blades", 1.4f, 0f),
+            ["shock_trap"] = ("skill_trap", 1.4f, 0f), ["rot_cloud"] = ("skill_trap", 1.4f, 0f), ["shadow_decoy"] = ("skill_trap", 1.4f, 0f), ["viper_nest"] = ("skill_trap", 1.4f, 0f),
+            ["roll_shot"] = ("roll", 2f, 0.25f), // 11-25: crouch, back somersault over the 0.3 s roll, kneeling shot as it lands (6th frame)
+            ["hunt_time"] = ("skill_chain", 1f, 0.4f),
+            // 별점술사
+            // cast_big (11-25): gather, both arms high, release — the novas and the big circles around the hero.
+            ["thunder_nova"] = ("cast_big", 1.6f, 0f), ["frost_nova"] = ("cast_big", 1.4f, 0f), ["supernova"] = ("cast_big", 1.1f, 0.2f),
+            ["star_collapse"] = ("cast_big", 1f, 0.3f),
+            ["meteor"] = ("skill_meteor", 1.2f, 0f), ["nebula_burst"] = ("skill_meteor", 1.3f, 0f),
+            ["lightning_storm"] = ("skill_blessing", 1.3f, 0f),
+            ["blizzard"] = ("skill_timestop", 1.3f, 0.2f), ["starfall_field"] = ("skill_timestop", 1.3f, 0.2f), ["eternal_moment"] = ("skill_timestop", 1f, 0.5f),
+        };
+        /// <summary>The motions above: while one plays, plain swings do not cut it.</summary>
+        static readonly HashSet<string> MotionAnims = MotionNames();
+        static HashSet<string> MotionNames() { var s = new HashSet<string>(); foreach (var m in SkillMotions.Values) s.Add(m.anim); return s; }
+
+        /// <summary>
+        /// Leap, roll and charge in the view only: the Sim moves the hero in one tick (a 0.1 s slide in the swing pose);
+        /// the drawing travels from the take-off spot to the hero over a few tenths of a second instead — an arc and a
+        /// shrinking shadow for leaps, a quick low hop for rolls, a forward lean for charges — and lands with a squash.
+        /// The camera follows the drawing. Sim positions are untouched.
+        /// </summary>
+        enum LeapKind : byte { Leap, Roll, Charge }
+
+        /// <summary>One hero's leap in the air (11-25: each party hero has its own, keyed by hero id).</summary>
+        sealed class Leap
+        {
+            public Vec2 From;
+            public float T = 1f, Len = 1f, Height, Side;
+            public LeapKind Kind;
+            public bool Landing;
+            public string LandFx;
+            public Vec2 LandAt;
+            public float K => Len > 0f ? Mathf.Clamp01(T / Len) : 1f;
+        }
+        readonly Dictionary<int, Leap> _leaps = new Dictionary<int, Leap>();
+
+        Leap LeapOf(int heroId)
+        {
+            if (!_leaps.TryGetValue(heroId, out var l)) _leaps[heroId] = l = new Leap();
+            return l;
+        }
+
+        /// <summary>The other heroes on this floor by id (the party in a dungeon), refreshed each tick.</summary>
+        readonly HashSet<int> _heroIds = new HashSet<int>();
+        bool IsHero(int id) => id == _world.Hero.Id || _heroIds.Contains(id);
+
+        Hero HeroById(int id)
+        {
+            if (id == _world.Hero.Id) return _world.Hero;
+            if (!_heroIds.Contains(id)) return null;
+            var party = _world.PartyHeroes;
+            for (int i = 0; i < party.Count; i++) if (party[i].Id == id) return party[i]; // index loops: no boxed enumerator (perf 11-26)
+            return null;
+        }
+
+        /// <summary>Where the hero's feet are drawn: the Sim position, or along the leap while one plays.</summary>
+        Vec2 HeroGround(float alpha) => Ground(_world.Hero, alpha);
+
+        Vec2 Ground(Hero h, float alpha)
+        {
+            var p = Lerp(h.PrevPos, h.Pos, alpha);
+            if (!_leaps.TryGetValue(h.Id, out var l)) return p;
+            float k = l.K;
+            if (k >= 1f) return p;
+            float e = l.Kind == LeapKind.Roll ? 1f - (1f - k) * (1f - k) // out of the pack fast, settling
+                : l.Kind == LeapKind.Charge ? k * k                          // gathers speed into the blow
+                : k;                                                         // a thrown body: even pace under the arc
+            return Lerp(l.From, p, e);
+        }
 
         /// <summary>
         /// 재기획 §4.3 등급별 타격: how long a struck unit freezes, and the world slow for the heaviest blows.
@@ -268,6 +378,15 @@ namespace Lanternkeeper.View
             Lights = new LightRig(root);
             Fog = new FogView(root, _litMaterial);
             Fx = new FxView(root, catalog, material);
+            // Critique 11 4: a cast name sits on its caster's head — over the affix line when it has one.
+            Fx.HeadOf = id =>
+            {
+                if (!_units.TryGetValue(id, out var v) || v.Sr == null || !v.Sr.enabled || !v.Sr.gameObject.activeInHierarchy) return null;
+                var b = v.Sr.bounds;
+                var plate = v.Sr.transform.Find("affixes");
+                float top = plate != null ? plate.position.y + 0.14f : b.max.y;
+                return new Vector3(b.center.x, top, v.Sr.transform.position.z);
+            };
             Numbers = new DamageNumbers(root);
             Vfx = new VfxPlayer(root, catalog, material);
             Director = new VfxDirector(root, world);
@@ -278,7 +397,7 @@ namespace Lanternkeeper.View
             _drops = new DropView(root, catalog, material);
         }
 
-        public Vector3 HeroWorldPos(float alpha) => IsoProjection.ToWorld(Lerp(_world.Hero.PrevPos, _world.Hero.Pos, alpha));
+        public Vector3 HeroWorldPos(float alpha) => IsoProjection.ToWorld(HeroGround(alpha));
 
         static Vec2 Lerp(Vec2 a, Vec2 b, float t) => new Vec2(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
 
@@ -324,6 +443,24 @@ namespace Lanternkeeper.View
             }
         }
 
+        /// <summary>
+        /// 11-25 악몽 던전: the act's grade pushed toward ash and old blood — less colour, a heavier gamma (darker mids), a
+        /// crimson-violet midtone mixed in. Any act's tiles read as the same harsher place.
+        /// </summary>
+        void NightmareGrade(int act)
+        {
+            var g = Grade[Mathf.Clamp(act, 0, Grade.Length - 1)];
+            var blood = new Color(0.30f, 0.10f, 0.16f);
+            foreach (var (m, sat) in new[] { (_floorMat, g.floorSat * 0.65f), (_wallMat, g.wallSat * 0.6f) })
+            {
+                if (!m.HasProperty("_Sat")) continue;
+                m.SetFloat("_Sat", sat);
+                m.SetFloat("_Gamma", g.gamma + 0.1f);
+                m.SetColor("_MixColor", Color.Lerp(g.mix, blood, 0.75f));
+                m.SetFloat("_Mix", Mathf.Max(0.32f, g.share * 1.8f));
+            }
+        }
+
         void SetActorLook(int act)
         {
             var accent = ActAccent[Mathf.Clamp(act, 0, ActAccent.Length - 1)];
@@ -346,11 +483,20 @@ namespace Lanternkeeper.View
             if (_builtFor != _world.Floor) BuildFloor();
             FloorChangedThisTick = _floorBuiltPending;
             _floorBuiltPending = false;
+            if (FloorChangedThisTick) foreach (var l in _leaps.Values) { l.T = l.Len; l.LandFx = null; } // no leap across floors
             Vfx.BeginTick();
             Director.BeginTick();
             int heroId = _world.Hero.Id;
-            foreach (var ev in _world.Events)
+            _heroIds.Clear();
+            if (_world.InNightmare) foreach (var ph in _world.PartyHeroes) _heroIds.Add(ph.Id);
+            LeaderEventCount = FollowerStart();
+            var events = _world.Events;
+            for (int i = 0; i < events.Count; i++)
             {
+                var ev = events[i];
+                // 11-25 party (1125_endgame_readability.md §1): another hero's own moves are drawn a step back — faded sheets,
+                // no light flashes, shakes, slow-mo, words or pixel layers of their own — so the leader and the enemies read first.
+                bool party = i >= LeaderEventCount && PartyOwn(ev);
                 // Events from a tick that swapped floors carry old-floor positions; keep the notices that matter,
                 // moved onto the hero.
                 if (FloorChangedThisTick)
@@ -366,25 +512,53 @@ namespace Lanternkeeper.View
                 }
                 switch (ev.Type)
                 {
-                    case SimEventType.Cast when ev.SourceId == heroId:
-                        if (_units.TryGetValue(heroId, out var h))
+                    // Every hero of the party swings and plays its skill motions the same way (11-25 E4).
+                    case SimEventType.Cast when IsHero(ev.SourceId):
+                        if (_units.TryGetValue(ev.SourceId, out var h))
                         {
                             var castDef = SkillBook.Get(ev.SkillId);
                             bool volley = castDef != null && castDef.Volley > 0;
                             if (ev.Depth == 2 && !volley) break; // a copy flying off on its own: no new swing
-                            if (volley) { h.Play("attack", false, 3.5f); break; } // 속사: one quick draw per arrow
+                            // A skill's own motion (buff, field, trap, ultimate) plays whole; the swings in between do not cut it.
+                            if (castDef != null && SkillMotions.TryGetValue(castDef.BaseId, out var motion) && _catalog.HasAnim(h.Key, motion.anim))
+                            {
+                                h.Play(motion.anim, false, motion.speed);
+                                h.AnimHold = motion.hold;
+                                break;
+                            }
+                            bool inMotion = MotionAnims.Contains(h.Anim) && !h.AnimDone;
+                            if (volley) { if (!inMotion) h.Play("attack", false, 3.5f); break; } // 속사: one quick draw per arrow
                             // 희승: 궁수가 멈칫멈칫한다 — every cast now restarts the swing, played just fast enough to end as the
                             // next cast comes (the gap between casts, smoothed), so shots never land mid-pose or after an idle beat.
-                            float now = Time.time, gap = now - _lastHeroCast;
-                            _lastHeroCast = now;
-                            if (gap > 0.05f && gap < 1.5f) _castGap = Mathf.Lerp(_castGap, gap, 0.5f);
+                            float now = Time.time, gap = now - h.LastCast;
+                            h.LastCast = now;
+                            if (gap > 0.05f && gap < 1.5f) h.CastGap = Mathf.Lerp(h.CastGap, gap, 0.5f);
+                            if (inMotion) break;
                             float baseLen = _catalog.Duration(h.Key, "attack", 1f);
-                            float speed = baseLen > 0f ? Mathf.Clamp(baseLen / (_castGap * 0.95f), 1f, 3.5f) : 1.5f;
+                            float speed = baseLen > 0f ? Mathf.Clamp(baseLen / (h.CastGap * 0.95f), 1f, 3.5f) : 1.5f;
                             h.Play("attack", false, speed);
                         }
                         break;
-                    case SimEventType.Hit when ev.TargetId == heroId:
-                        if (_units.TryGetValue(heroId, out var hh))
+                    case SimEventType.Leap when IsHero(ev.SourceId):
+                    {
+                        float dist = Vec2.Dist(ev.From, ev.Pos);
+                        if (dist < 0.3f) break;
+                        var lp = LeapOf(ev.SourceId);
+                        var leaper = HeroById(ev.SourceId);
+                        string baseId = SkillBook.Get(ev.SkillId)?.BaseId ?? ev.SkillId;
+                        // Keep the drawing where it is now if a leap comes while one is still in the air.
+                        lp.From = lp.K < 1f && leaper != null ? Ground(leaper, 1f) : ev.From;
+                        lp.Kind = baseId == "roll_shot" ? LeapKind.Roll : baseId == "holy_charge" ? LeapKind.Charge : LeapKind.Leap;
+                        lp.Len = lp.Kind == LeapKind.Roll ? 0.3f : lp.Kind == LeapKind.Charge ? 0.28f : 0.38f;
+                        lp.Height = lp.Kind == LeapKind.Roll ? 0.22f : lp.Kind == LeapKind.Charge ? 0.06f : Mathf.Clamp(0.5f + dist * 0.08f, 0.55f, 1f);
+                        float dx = IsoProjection.ToWorld(ev.Pos).x - IsoProjection.ToWorld(lp.From).x;
+                        lp.Side = Mathf.Abs(dx) < 0.2f ? 0f : Mathf.Sign(dx);
+                        lp.T = 0f;
+                        lp.Landing = false;
+                        break;
+                    }
+                    case SimEventType.Hit when IsHero(ev.TargetId):
+                        if (_units.TryGetValue(ev.TargetId, out var hh))
                         {
                             // A blow on the hero: a short red tint at most every 0.25 s (a full white flash on every hit kept
                             // the late-game hero a flat pink silhouette, review 11-23).
@@ -452,14 +626,14 @@ namespace Lanternkeeper.View
                             if (_world.IsActBossFloor) SlowMo(0.25f, 0.8f);
                         }
                         break;
-                    case SimEventType.ChainPop when ev.Depth >= 5:
+                    case SimEventType.ChainPop when ev.Depth >= 5 && !party:
                         // 재기획 §4.3: only deep chains shake, and lightly (every pop from depth 3 kept the screen trembling).
                         Shake = Mathf.Max(Shake, 0.02f + 0.005f * ev.Depth);
                         if (ev.Depth >= 6) SlowMo(0.6f, 0.15f);
                         break;
-                    case SimEventType.GrandResonance:
-                        SlowMo(0.35f, 0.35f);
-                        break;
+                    // 12-02 (희승: 캐릭터들이 움직이다 멈칫멈칫): grand resonance no longer slows the world. It fires every few
+                    // seconds (twice with 죽은 왕의 인장), and each 0.35x beat for 0.35 s was the measured stall
+                    // (docs/research/1202_movement_stutter.md). The wave, shake and sound carry it.
                     case SimEventType.Rebirth:
                         SlowMo(0.3f, 1f);
                         Shake = Mathf.Max(Shake, 0.2f);
@@ -473,21 +647,74 @@ namespace Lanternkeeper.View
                         break;
                 }
                 BlowDirs.Note(ev, _world.Hero.Pos); // each enemy's last blow, so its death bursts the same way
-                LightEvent(ev);
-                bool drawn = VfxEvent(ev);
-                Fx.OnEvent(ev, drawn);
-                Director.OnEvent(ev, drawn);
+                bool body = ev.Type == SimEventType.Hit || ev.Type == SimEventType.Death; // blows and falls stay whole
+                if (!party || body || ev.Type == SimEventType.Drop) LightEvent(ev);
+                // P2-35 설정: 파티원 이펙트 and 적 이펙트 (an enemy's warning is drawn by the director at full strength).
+                bool enemyFx = !party && EnemyFx(ev);
+                float srcAlpha = party ? GameSettings.PartyAlpha : enemyFx ? GameSettings.EnemyAlpha : 1f;
+                Vfx.SourceAlpha = srcAlpha;
+                _partyEvent = Vfx.Party = party;
+                bool drawn = party && !body && srcAlpha <= 0f ? false : VfxEvent(ev);
+                _partyEvent = Vfx.Party = false;
+                Vfx.SourceAlpha = 1f;
+                if (!party || body) Fx.OnEvent(ev, drawn);
+                Director.Shapes.AlphaMul = enemyFx ? GameSettings.EnemyAlpha : 1f;
+                if (!party || body) Director.OnEvent(ev, drawn);
+                Director.Shapes.AlphaMul = 1f;
                 if (ev.Type == SimEventType.Death) BlowDirs.Forget(ev.TargetId);
             }
             Fx.EndTick();
             if (Fx.MassKill) { Shake = Mathf.Max(Shake, 0.07f); Director.ZoomKick?.Invoke(0.012f); } // a pack falls: a small zoom punch
-            if (!FloorChangedThisTick) Numbers.OnTick(_world, id => _units.TryGetValue(id, out var u) && u.Boss);
+            if (!FloorChangedThisTick) Numbers.OnTick(_world, id => _units.TryGetValue(id, out var u) && u.Boss, LeaderEventCount);
         }
 
         /// <summary>Floating damage numbers (V toggles).</summary>
         public DamageNumbers Numbers { get; private set; }
 
+        /// <summary>A monster's or boss's own drawing (its casts, slams, moves), not its warning (P2-35 적 이펙트).</summary>
+        static bool EnemyFx(in SimEvent ev) => ev.Type != SimEventType.Telegraph && ev.Type != SimEventType.Hit && ev.Type != SimEventType.Death // blows stay whole
+            && (ev.Type == SimEventType.BossCast || ev.Type == SimEventType.Slam || EnemyMove(ev.SkillId));
+
+        /// <summary>
+        /// How many of this tick's events are the leader's own (all of them outside a dungeon). The followers' lists come after
+        /// it: SimWorld.MergePartyEvents appends each follower's events, its Slams left out, behind the leader's.
+        /// </summary>
+        public int LeaderEventCount { get; private set; }
+
+        int FollowerStart()
+        {
+            var run = _world.InNightmare ? _world.Dungeon : null;
+            if (run == null) return _world.Events.Count;
+            int n = 0;
+            for (int m = 1; m < run.Members.Count; m++)
+                foreach (var ev in run.Members[m].World.Events) if (ev.Type != SimEventType.Slam) n++;
+            return Mathf.Max(0, _world.Events.Count - n);
+        }
+
+        /// <summary>An enemy's move (it can land in a follower's world: the one it is after), never drawn a step back.</summary>
+        static bool EnemyMove(string id) => id != null && (id.StartsWith("mob_", System.StringComparison.Ordinal) || id.StartsWith("nm_", System.StringComparison.Ordinal)
+            || id.StartsWith("nem_", System.StringComparison.Ordinal) || id.StartsWith("boss_", System.StringComparison.Ordinal));
+
+        /// <summary>A follower-list event raised by the hero's own kit (its casts, blasts, shots, fields), not an enemy's.</summary>
+        bool PartyOwn(in SimEvent ev) =>
+            ev.Type != SimEventType.Telegraph && ev.Type != SimEventType.BossCast && (ev.SourceId == 0 || IsHero(ev.SourceId)) && !EnemyMove(ev.SkillId);
+
         int _flashFrame = -1, _flashesThisFrame, _soulFrame = -1, _souls;
+        /// <summary>The event VfxEvent is drawing belongs to another party member (its sheets fade, it adds no light).</summary>
+        bool _partyEvent;
+        float _kickReadyAt;
+
+        /// <summary>
+        /// A swell of bloom, at most one every 0.6 s (3400_bloom_before: the leader's landings came so often in a nightmare
+        /// fight that the kick never fell below 0.3 and the bloom sat at 0.85 for the whole fight). A full kick (an
+        /// ultimate, a grand resonance, a boss's fall) always lands.
+        /// </summary>
+        void Kick(float amount)
+        {
+            if (Time.unscaledTime < _kickReadyAt && amount < 1f) return;
+            _kickReadyAt = Time.unscaledTime + 0.6f;
+            BloomKick = Mathf.Max(BloomKick, amount);
+        }
 
         /// <summary>Short light flashes so spells and pops light up the room around them, not just themselves.</summary>
         void LightEvent(in SimEvent ev)
@@ -510,7 +737,7 @@ namespace Lanternkeeper.View
                     if (landing || (castDef != null && castDef.Role == SkillRole.Ultimate && ev.Depth != 2))
                     {
                         Lights.Glow(at, FxView.ElementColor(ev.Elem), Mathf.Clamp(ev.Value * 0.8f, 1.6f, 3.6f), landing ? 0.3f : 0.45f, 0.22f);
-                        BloomKick = Mathf.Max(BloomKick, landing ? 0.5f : 1f);
+                        Kick(landing ? 0.5f : 1f);
                     }
                     break;
                 }
@@ -645,9 +872,12 @@ namespace Lanternkeeper.View
 
         string Pick(string ids)
         {
-            foreach (var id in ids.Split('|')) if (Vfx.Has(id)) return id;
+            if (!_pickParts.TryGetValue(ids, out var parts)) _pickParts[ids] = parts = ids.Split('|'); // split once per list (perf 11-26)
+            foreach (var id in parts) if (Vfx.Has(id)) return id;
             return null;
         }
+
+        readonly Dictionary<string, string[]> _pickParts = new Dictionary<string, string[]>();
 
         static string ResVfx(Resonance r)
         {
@@ -676,7 +906,8 @@ namespace Lanternkeeper.View
 
         Enemy FindEnemy(int id)
         {
-            foreach (var e in _world.Enemies) if (e.Id == id) return e;
+            var enemies = _world.Enemies;
+            for (int i = 0; i < enemies.Count; i++) if (enemies[i].Id == id) return enemies[i];
             return null;
         }
 
@@ -713,18 +944,20 @@ namespace Lanternkeeper.View
                         }
                         break;
                     }
-                    if (ev.SkillId == SkillBook.Basic.Id && ev.SourceId == _world.Hero.Id && HeroStats.IsMeleeClass(_world.Hero.ClassId))
+                    var caster = HeroById(ev.SourceId); // a party hero's cast is drawn round that hero, not the leader
+                    if (ev.SkillId == SkillBook.Basic.Id && caster != null && HeroStats.IsMeleeClass(caster.ClassId))
                     {
                         // 휩쓸기: the basic swing shows its arc when it actually cuts more than one (sized to the arc).
                         var tgt = FindEnemy(ev.TargetId);
                         if (tgt == null) break;
-                        float arc = 1.1f * (1f + _world.Hero.Derived.AreaPct);
+                        float arc = 1.1f * (1f + caster.Derived.AreaPct);
                         bool more = false;
                         foreach (var e in _world.Enemies) if (e.Alive && e != tgt && Vec2.DistSq(e.Pos, tgt.Pos) <= arc * arc) { more = true; break; }
                         if (!more) break;
-                        string arcFx = _world.Hero.ClassId == "oathknight" ? "storm_cleave" : "ember_slash";
-                        return Vfx.Spawn(arcFx, tgt.Pos, arc / 1.4f, null, 0f, (_world.Hero.Facing.X - _world.Hero.Facing.Y) < 0f);
+                        string arcFx = caster.ClassId == "oathknight" ? "storm_cleave" : "ember_slash";
+                        return Vfx.Spawn(arcFx, tgt.Pos, arc / 1.4f, null, 0f, (caster.Facing.X - caster.Facing.Y) < 0f);
                     }
+                    caster ??= _world.Hero;
                     if (ev.SkillId == null) break;
                     // Copies over other packs ("<skill>_echo") look like the skill they copy when they have no art of their own.
                     if (!SkillVfx.TryGetValue(ev.SkillId, out var ids)
@@ -732,7 +965,11 @@ namespace Lanternkeeper.View
                     var id = Pick(ids);
                     if (id == null) break;
                     var def = SkillBook.Get(ev.SkillId);
-                    bool follows = def != null && (def.Shape == SkillShape.Buff || def.Shape == SkillShape.Aura);
+                    // 휠윈드 (희승 11-24: it stayed spinning where it was cast while the 전사 walked on): one drawing rides with
+                    // the hero for the whole spin. The 0.3 s cuts (SourceId 0) drew a fresh one at each spot the hero passed.
+                    bool channel = def != null && def.Channel > 0f;
+                    if (channel && ev.SourceId == 0) break;
+                    bool follows = def != null && (def.Shape == SkillShape.Buff || def.Shape == SkillShape.Aura || channel);
                     bool held = follows || (def != null && (def.Ground || def.TimeStopMul > 0f));
                     var at = ev.Pos;
                     if (def != null && def.Shape == SkillShape.Single)
@@ -740,8 +977,8 @@ namespace Lanternkeeper.View
                         var target = FindEnemy(ev.TargetId);
                         if (target != null) at = target.Pos;
                     }
-                    bool facingLeft = (_world.Hero.Facing.X - _world.Hero.Facing.Y) < 0f; // screen x of the facing direction
-                    float hold = held ? def.Duration : 0f;
+                    bool facingLeft = (caster.Facing.X - caster.Facing.Y) < 0f; // screen x of the facing direction
+                    float hold = channel ? Mathf.Max(0.3f, (float)(caster.WhirlUntil - _world.Time)) : held ? def.Duration : 0f;
                     bool big = ev.SourceId == 0 || (def != null && (def.Role == SkillRole.Ultimate || def.IsEvolution));
                     float scale = ev.Depth == 1 ? 1.25f : 1f; // 작열: the scorching version is bigger
                     // The effect grows with the area it hits (스킬 범위 %, 숙련, 문양): the art is drawn for the base
@@ -759,7 +996,7 @@ namespace Lanternkeeper.View
                         // 재기획 §4.2: where the capped drawing falls short of the real area, small impacts scatter over
                         // the outer band so the hit still reads as wide (at most four, only for the hero's own casts).
                         float drawnR = sizeDef.Radius * scale, realR = ev.Value;
-                        if (!echo && ev.SourceId == _world.Hero.Id && realR > drawnR * 1.3f)
+                        if (!echo && IsHero(ev.SourceId) && realR > drawnR * 1.3f)
                         {
                             int n = Mathf.Min(4, 1 + (int)((realR - drawnR) / 1.2f));
                             var sparkTint = FxView.ElementColor(ev.Elem == Element.None ? sizeDef.Elem : ev.Elem);
@@ -782,7 +1019,9 @@ namespace Lanternkeeper.View
                     var baseElem = sizeDef?.Elem ?? Element.None;
                     var recolor = ev.Elem != Element.None && baseElem != Element.None && ev.Elem != baseElem ? ev.Elem : Element.None;
                     if (recolor == Element.None && ev.SkillId != null && ForceRecolor.TryGetValue(ev.SkillId, out var forced)) recolor = forced;
-                    return Vfx.Spawn(id, at, scale, tint, 0f, facingLeft, hold, big, default, follows, ground: held || echo, recolor: recolor);
+                    // A following drawing rides with its caster (11-25: a party hero's aura or spin stays on that hero).
+                    var rideOn = follows && caster != _world.Hero && _units.TryGetValue(caster.Id, out var cv) ? cv.Shadow.transform : null;
+                    return Vfx.Spawn(id, at, scale, tint, 0f, facingLeft, hold, big, default, follows, ground: (held && !channel) || echo, recolor: recolor, follow: rideOn);
                 }
                 case SimEventType.Resonance:
                 {
@@ -797,6 +1036,14 @@ namespace Lanternkeeper.View
                     return Vfx.Spawn("grand_ember", ev.Pos, 1.6f, null, 0f, false, 0f, true) | Vfx.Spawn("sys_level_up", ev.Pos, 1.4f, new Color(1f, 0.7f, 0.4f), 0f, false, 0f, true);
                 case SimEventType.Slam:
                 {
+                    if (ev.SkillId != null && (ev.SkillId.StartsWith("mob_", System.StringComparison.Ordinal) || ev.SkillId == "boss_barrage"))
+                    {
+                        // 11-25 E3: a pack's drawn blow or a boss's barrage lands — a small burst, no shake (they come often).
+                        Lights.FlashAt(IsoProjection.ToWorld(ev.Pos), new Color(1f, 0.5f, 0.4f), 0.9f, ev.Value * 1.8f, 0.4f);
+                        return ev.SkillId == "mob_hex"
+                            ? Vfx.Spawn("pvfx_void_implosion", ev.Pos, ev.Value / 1.5f) || Vfx.Spawn("res_collapse", ev.Pos, ev.Value / 1.5f)
+                            : Vfx.Spawn("fissure_burst", ev.Pos, ev.Value / 2f) || Vfx.Spawn("boss_grave_slam", ev.Pos, ev.Value / 2.5f);
+                    }
                     bool tide = ev.SkillId == "abbot_tide";
                     if (ev.SkillId == "apostle_star" || ev.SkillId == "apostle_halo")
                     {
@@ -827,6 +1074,20 @@ namespace Lanternkeeper.View
                     return drawn;
                 }
                 case SimEventType.BossCast:
+                    // 11-25 E3: an elite's enrage or signature, a boss's phase or 120 s enrage (the name is FxView's label).
+                    if (ev.SkillId == "mob_enrage" || ev.SkillId == "boss_enrage")
+                    {
+                        Lights.FlashAt(IsoProjection.ToWorld(ev.Pos), new Color(1f, 0.35f, 0.25f), ev.SkillId == "boss_enrage" ? 2f : 1.2f, 4f, 0.8f);
+                        return Vfx.Spawn("pvfx_ring_ember", ev.Pos, ev.SkillId == "boss_enrage" ? 1.6f : 1f, new Color(1f, 0.4f, 0.3f));
+                    }
+                    if (ev.SkillId == "boss_phase")
+                    {
+                        Shake = Mathf.Max(Shake, 0.12f);
+                        Lights.FlashAt(IsoProjection.ToWorld(ev.Pos), new Color(0.8f, 0.6f, 1f), 2f, 6f, 1f);
+                        return Vfx.Spawn("grand_void", ev.Pos, 1.2f) || Vfx.Spawn("black_hole_burst", ev.Pos, 1.2f);
+                    }
+                    if (ev.SkillId != null && (ev.SkillId.StartsWith("mob_", System.StringComparison.Ordinal) || ev.SkillId == "nm_waller"))
+                        return Vfx.Spawn("smoke_puff_a", ev.Pos, 0.9f);
                     if (ev.SkillId == "apostle_halo")
                     {
                         Lights.FlashAt(IsoProjection.ToWorld(ev.Pos), new Color(0.8f, 0.7f, 1f), 1.6f, 6f, 1.2f);
@@ -863,8 +1124,11 @@ namespace Lanternkeeper.View
                     if (!Vfx.Spawn("grand_" + ElementName(ev.Elem), ev.Pos, 1f, null, 0f, false, 0f, true))
                         Vfx.Spawn("grand_ember", ev.Pos, 1f, FxView.ElementColor(Elements.Next(ev.Elem)), 0f, false, 0f, true);
                     Shake = Mathf.Max(Shake, 0.18f);
+                    // Another party member's grand resonance is drawn (faded) but adds no light: three followers resonating
+                    // every few seconds kept the bloom swollen and the floor white (3400_bloom_before).
+                    if (_partyEvent) break;
                     Lights.Glow(IsoProjection.ToWorld(ev.Pos) + new Vector3(0f, 0.3f, 0f), FxView.ElementColor(Elements.Next(ev.Elem)), 4f, 0.5f, 0.28f);
-                    BloomKick = 1f;
+                    Kick(1f);
                     Lights.FlashAt(IsoProjection.ToWorld(ev.Pos), FxView.ElementColor(Elements.Next(ev.Elem)), 1.8f, 7f, 1.3f);
                     Lights.Wave(IsoProjection.ToWorld(ev.Pos), FxView.ElementColor(Elements.Next(ev.Elem)), 18f, 1.5f, 1.3f, 0.4f);
                     break;
@@ -881,12 +1145,12 @@ namespace Lanternkeeper.View
                 case SimEventType.Hit when ev.Res == Resonance.Overload && HasFrom(ev):
                     Vfx.Line("chain_line_neutral", ev.From, ev.Pos, FxView.ElementColor(Element.Shock));
                     break;
-                case SimEventType.Hit when ev.SourceId == _world.Hero.Id && !ev.FromChain && ev.Res == Resonance.None:
+                case SimEventType.Hit when IsHero(ev.SourceId) && !ev.FromChain && ev.Res == Resonance.None:
                     // The sheet's chunks splash down-right: mirrored when the blow travels left on screen.
                     Vfx.Spawn("hit_melee_spark", ev.Pos, 0.7f, ev.Elem == Element.None ? (Color?)null : FxView.ElementColor(ev.Elem), 0f,
                         BlowDirs.For(ev, _world.Hero.Pos).x < 0f);
                     break;
-                case SimEventType.Shot when ev.SourceId == _world.Hero.Id:
+                case SimEventType.Shot when IsHero(ev.SourceId):
                 {
                     // Hero projectiles: thrown shields, arrows, bolts (each ricochet leg flies on its own).
                     if (ev.SkillId == "shock_arc") { Director.Bolt(ev.From, ev.Pos, PixelRamp.Shock); break; } // 감전 전이: a pixel bolt (11-23)
@@ -903,14 +1167,22 @@ namespace Lanternkeeper.View
                     Director.Shot(ev, travel, legDelay);
                     // A spell in flight carries its light over the floor (plain arrows do not).
                     var shotElem = ev.Elem != Element.None ? ev.Elem : SkillBook.Get(ev.SkillId)?.Elem ?? Element.None;
-                    if (shotElem != Element.None || _world.Hero.ClassId == "starseer")
+                    if (!_partyEvent && (shotElem != Element.None || (HeroById(ev.SourceId) ?? _world.Hero).ClassId == "starseer"))
                         Lights.Moving(IsoProjection.ToWorld(ev.From) + new Vector3(0f, 0.35f, 0f), IsoProjection.ToWorld(ev.Pos) + new Vector3(0f, 0.35f, 0f),
                             legDelay, travel, shotElem == Element.None ? new Color(0.75f, 0.6f, 1f) : FxView.ElementColor(shotElem), 1.1f, 1.8f);
                     break;
                 }
                 case SimEventType.Ground when ev.SkillId == "evo_meteor_burn":
-                    // 유성 낙하: the crater keeps burning for the ground's life.
-                    return Vfx.Spawn("evo_meteor_burn", ev.Pos, ev.Value / 2f, null, 0f, false, ev.Depth * 0.1f);
+                    // 유성 낙하: the crater keeps burning for the ground's life — on the floor layer, settling under the units, at
+                    // most twice its art. 11-25: radius/2 drew it at 5x over every unit (late area % makes the radius ~10), and a
+                    // held sheet skips the repeat limits, so forty burning craters stood as giant flames over the boss.
+                    return Vfx.Spawn("evo_meteor_burn", ev.Pos, Mathf.Clamp(ev.Value / 2f, 1f, VfxPlayer.MaxScale), null, 0f, false, ev.Depth * 0.1f, ground: true);
+                case SimEventType.Ground when ev.SkillId == "nm_wall":
+                    // 11-25 E3 벽 세우기: a barrier stands on the walled cell for as long as it blocks the way.
+                    return Vfx.Spawn("oath_barrier", ev.Pos, 0.55f, new Color(0.55f, 0.5f, 0.6f), 0f, false, ev.Depth * 0.1f, true);
+                case SimEventType.Ground when ev.SkillId == "mob_mend":
+                    // 11-25 E3: a caster mends the hurt round it (a sickly glow, so it reads as the enemy's).
+                    return Vfx.Spawn("pvfx_holy_nova", ev.Pos, ev.Value / 3f, new Color(0.6f, 0.9f, 0.55f));
                 case SimEventType.Ground when ev.SkillId == "viper":
                     Vfx.Spawn(Pick("viper_burst|res_plague") ?? "res_plague", ev.Pos, 1f);
                     break;
@@ -951,15 +1223,21 @@ namespace Lanternkeeper.View
                     }
                     break;
                 case SimEventType.Leap:
-                    Vfx.Spawn(Pick(ev.SkillId == "holy_charge" || ev.SkillId == "evo_charge_of_light" ? "holy_charge_land|ash_leap_land"
+                {
+                    string landFx = Pick(ev.SkillId == "holy_charge" || ev.SkillId == "evo_charge_of_light" ? "holy_charge_land|ash_leap_land"
                         : ev.SkillId == "roll_shot" || ev.SkillId == "evo_triple_shot" ? "roll_shot|hit_melee_spark"
-                        : ev.SkillId == "evo_meteor_fall" ? "evo_meteor_fall|ash_leap_land" : "ash_leap_land") ?? "ash_leap_land", ev.Pos, 1f, null, 0f, false, 0f, true);
+                        : ev.SkillId == "evo_meteor_fall" ? "evo_meteor_fall|ash_leap_land" : "ash_leap_land") ?? "ash_leap_land";
+                    // The hero's body is still in the air (view-only leap): the burst waits for it to come down.
+                    if (IsHero(ev.SourceId) && LeapOf(ev.SourceId).K < 1f) { var lf = LeapOf(ev.SourceId); lf.LandFx = landFx; lf.LandAt = ev.Pos; break; }
+                    Vfx.Spawn(landFx, ev.Pos, 1f, null, 0f, false, 0f, true);
                     break;
+                }
                 case SimEventType.Pull:
                     string pullLine = ev.SkillId == "martyr_chains" || ev.SkillId == "evo_confession_chains" ? "martyr_chains"
                         : ev.SkillId == "constellation" || ev.SkillId == "evo_great_constellation" ? "constellation_line" : "chain_hook";
-                    if (!Vfx.Line(pullLine, ev.From, ev.Pos))
-                        Vfx.Line("chain_line_neutral", ev.From, ev.Pos, FxView.ElementColor(Element.Void));
+                    bool enemyPull = EnemyMove(ev.SkillId);
+                    if (!Vfx.Line(pullLine, ev.From, ev.Pos, null, enemyPull))
+                        Vfx.Line("chain_line_neutral", ev.From, ev.Pos, FxView.ElementColor(Element.Void), enemyPull);
                     break;
                 case SimEventType.LevelUp:
                 case SimEventType.Evolved:
@@ -991,14 +1269,24 @@ namespace Lanternkeeper.View
             Vfx.Clear();
             Director.Clear();
             Fx.ClearStains(); // the old floor's blood stays with it
-            _act = Mathf.Min(_world.ActLoop, EnemyRoster.Acts.Length - 1);
+            bool town = _world.InTown; // 11-25: the town stands on act I's sand, in its own warm light
+            // 11-25 악몽 던전 (design §2 "막 I~VI 타일 중 하나를 뒤섞은 어두운 판본"): each floor wears one act's tiles, walls and
+            // props (NightmareTileAct), drained and darkened, under a dimmer, bloodier light and a heavier fog.
+            bool nightmare = _world.InNightmare;
+            _act = town ? 0 : nightmare ? Mathf.Clamp(_world.NightmareTileAct, 0, EnemyRoster.Acts.Length - 1) : Mathf.Min(_world.ActLoop, EnemyRoster.Acts.Length - 1);
             Lights.SetAct(_act);
+            if (town) Lights.SetTown();
+            if (nightmare) Lights.SetNightmare(_world.Dungeon.OnBossFloor);
             Fog.SetAct(_act);
+            if (nightmare) Fog.SetNightmare();
             SetActorLook(_act);
             SetGrade(_act);
+            if (nightmare) NightmareGrade(_act);
             Fx.Act = _act;
             Fx.Walkable ??= p => _world.Floor.IsWalkable(p);
 
+            _occ.Clear();
+            _occOn.Clear();
             int used = 0;
             var f = _world.Floor;
             var walls = new List<(int x, int y, WallShape shape, string key)>();
@@ -1016,10 +1304,18 @@ namespace Lanternkeeper.View
                     walls.Add((x, y, shape, key));
                 }
             }
-            PlaceProps(ref used, f);
-            PlaceWallDecor(ref used, walls);
+            if (town) Town?.Build();
+            else
+            {
+                Town?.Hide();
+                PlaceProps(ref used, f);
+                PlaceWallDecor(ref used, walls);
+            }
             for (int i = used; i < _tilePool.Count; i++) _tilePool[i].gameObject.SetActive(false);
-
+            // Sorted by left edge: each frame only the run that can reach the hero's box is looked at.
+            _occ.Sort((a, b) => a.MinX.CompareTo(b.MinX));
+            _occMaxW = 0f;
+            foreach (var o in _occ) _occMaxW = Mathf.Max(_occMaxW, o.MaxX - o.MinX);
         }
 
         // ---------- act themes (GDD §6.3) ----------
@@ -1175,6 +1471,13 @@ namespace Lanternkeeper.View
                 : _litMaterial;
             sr.sortingOrder = fixedOrder != 0 ? fixedOrder : IsoProjection.SortOrder(world, bias);
             sr.color = tint ? ActTint[Mathf.Min(_act, ActTint.Length - 1)] : Color.white;
+            if (fixedOrder == 0 && family != "tile" && !family.StartsWith("decal", System.StringComparison.Ordinal))
+            {
+                // P2-30: walls and tall pieces may stand between the camera and the hero; they fade (see Occlusion).
+                var b = sr.bounds;
+                if (family.StartsWith("wall", System.StringComparison.Ordinal) || IsTall(key) || b.size.y >= 1f)
+                    _occ.Add(new Occ { Sr = sr, Base = sr.color, MinX = b.min.x, MaxX = b.max.x, MinY = b.min.y, MaxY = b.max.y, A = 1f });
+            }
             if (PropLights.TryGetValue(key, out var pl))
                 Lights.AddProp(world + new Vector3(0f, pl.lift, 0f), pl.color, pl.intensity, pl.radius, pl.flicker);
             return sr;
@@ -1405,15 +1708,7 @@ namespace Lanternkeeper.View
                         Put(ref used, "prop/brazier");
                         break;
                     case RoomKind.Start:
-                        // GDD §14: once the camp is open, it travels with the hero — set up in every floor's start room.
-                        if (_world.CampUnlocked)
-                        {
-                            Put(ref used, "prop/camp_campfire");
-                            Put(ref used, "prop/camp_tent");
-                            Put(ref used, "prop/camp_blacksmith_forge");
-                            if (_world.OilStoreLevel > 0) Put(ref used, "prop/camp_oil_store");
-                            if (_world.CartographerLevel > 0) Put(ref used, "prop/camp_cartographer_table");
-                        }
+                        // 11-25: the camp that used to travel with the hero now stands in the town (TownView).
                         Put(ref used, "prop/brazier");
                         Put(ref used, clutter[rng.Next(clutter.Length)]);
                         break;
@@ -1536,14 +1831,16 @@ namespace Lanternkeeper.View
             go.transform.SetParent(_root, false);
             var sr = go.AddComponent<SpriteRenderer>();
             // Unlit: actors keep their own colours (see the lantern falloff in DrawUnit), outlined and rimmed by the shader.
-            bool marked = u is Enemy me && (me.Elite || me.Champion || boss);
+            // 11-25 party (1125_endgame_readability.md §1): among four heroes and their effects the leader must be found at once.
+            bool leader = u is Hero && _world.InNightmare && u.Id == _world.Hero.Id;
+            bool marked = u is Enemy me && (me.Elite || me.Champion || boss) || leader;
             sr.sharedMaterial = u is Hero ? _heroMat : u is Enemy de && DarkArt.Contains(de.Def.Id) ? (marked ? _liftEliteMat : _liftMat) : marked ? _eliteMat : _enemyMat;
             var sh = new GameObject("shadow").AddComponent<SpriteRenderer>();
             sh.transform.SetParent(go.transform, false);
             sh.sharedMaterial = _material;
             sh.sprite = _catalog.Get("fx/disc");
             sh.transform.localScale = new Vector3(boss ? 1.8f : 0.9f, boss ? 0.9f : 0.45f, 1f);
-            v = new UnitView { Sr = sr, Shadow = sh, Key = key, Boss = boss, Tint = tint, BaseScale = scale, Phase = (u.Id * 0.618f) % 1f * 6.28f };
+            v = new UnitView { Sr = sr, Shadow = sh, Key = key, Boss = boss, Leader = leader, Tint = tint, BaseScale = scale, Phase = (u.Id * 0.618f) % 1f * 6.28f };
             if (marked)
             {
                 // Elites and bosses stand on a slow-pulsing ring in the act's accent: told apart by shape, not by colour alone.
@@ -1556,7 +1853,7 @@ namespace Lanternkeeper.View
             // GDD §5.4: an elite wears its prefixes over its head (small, warm, readable from afar).
             if (u is Enemy en && en.Affixes != EliteAffix.None)
             {
-                var plate = new GameObject("affixes").AddComponent<TextMesh>();
+                var plate = new GameObject("affixes") { layer = FxView.TextLayer }.AddComponent<TextMesh>(); // world text (critique 10 P0-2)
                 plate.transform.SetParent(go.transform, false);
                 plate.transform.localPosition = new Vector3(0f, boss ? 2.4f : 1.35f, 0f);
                 var font = UiFont.Body;
@@ -1564,11 +1861,12 @@ namespace Lanternkeeper.View
                 plate.fontSize = 40;
                 plate.characterSize = 0.03f;
                 plate.anchor = TextAnchor.MiddleCenter;
-                plate.text = EliteAffixes.Names(en.Affixes) + (en.Champion ? " 정예" : "");
+                plate.text = Loc.T(en.Champion ? $"{EliteAffixes.Names(en.Affixes)} 정예" : EliteAffixes.Names(en.Affixes));
                 plate.color = en.Champion ? new Color(1f, 0.75f, 0.35f) : new Color(0.75f, 0.85f, 1f);
                 var mr = plate.GetComponent<MeshRenderer>();
                 mr.sharedMaterial = font.material;
                 mr.sortingOrder = 31000;
+                v.Plate = mr;
             }
             _units[u.Id] = v;
             return v;
@@ -1619,7 +1917,13 @@ namespace Lanternkeeper.View
         {
             TickShowcase(dt);
             if (_builtFor != _world.Floor) BuildFloor();
-            var heroPos = Lerp(_world.Hero.PrevPos, _world.Hero.Pos, alpha);
+            foreach (var l in _leaps.Values)
+                if (l.T < l.Len && (l.T += dt) >= l.Len)
+                {
+                    l.Landing = true;
+                    if (l.LandFx != null) { Vfx.Spawn(l.LandFx, l.LandAt, 1f, null, 0f, false, 0f, true); l.LandFx = null; }
+                }
+            var heroPos = HeroGround(alpha);
 
             var lc = SimWorld.LanternColors[Mathf.Clamp(_world.Hero.LanternColor, 0, SimWorld.LanternColors.Length - 1)];
             Lights.LanternTint = new Color(lc.r, lc.g, lc.b);
@@ -1629,10 +1933,15 @@ namespace Lanternkeeper.View
             if (cam != null) Fog.Update(cam.transform.position, new Vector2(cam.orthographicSize * 2f * cam.aspect, cam.orthographicSize * 2f), Time.time);
 
             _statusDrawn = 0;
+            if (_world.InNightmare) DrawParty(alpha, dt, heroPos); // 11-25 악몽 던전: the rest of the party (NightmarePanel)
             DrawUnit(_world.Hero, false, heroPos, dt, heroPos);
             Afterimages(dt);
-            foreach (var e in _world.Enemies)
+            var enemies = _world.Enemies;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                var e = enemies[i];
                 DrawUnit(e, e.Boss, Lerp(e.PrevPos, e.Pos, alpha), dt, heroPos);
+            }
 
             _drops.Render(dt, heroPos);
             Shake = Mathf.Max(0f, Shake - dt * 0.8f);
@@ -1641,6 +1950,134 @@ namespace Lanternkeeper.View
             Numbers.Render(dt);
             Vfx.Render(dt, IsoProjection.ToWorld(heroPos));
             Director.Render(dt);
+            Occlusion();
+        }
+
+        /// <summary>
+        /// 11-25 악몽 던전 (minimal; E4 dresses it): every party hero in its own class sprite, and a hero standing again after
+        /// a fall comes back from the death fade (a fallen hero plays its death like anyone, then stands up whole).
+        /// </summary>
+        void DrawParty(float alpha, float dt, Vec2 heroPos)
+        {
+            var party = _world.PartyHeroes;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var h = party[i];
+                if (h.Alive && _units.TryGetValue(h.Id, out var v) && (v.DeadFor > 0f || v.Fade < 1f))
+                {
+                    v.DeadFor = 0f;
+                    v.Fade = 1f;
+                    v.Sr.enabled = v.Shadow.enabled = true;
+                    v.Play("idle", true);
+                }
+                if (h != _world.Hero) DrawUnit(h, false, Ground(h, alpha), dt, heroPos);
+            }
+        }
+
+        // ---------- P2-30 영웅 가림 처리: the hero is always visible ----------
+
+        struct Occ
+        {
+            public SpriteRenderer Sr;
+            public Color Base;
+            public float MinX, MaxX, MinY, MaxY, A;
+            public int Seen;
+            public bool On;
+        }
+        /// <summary>Walls and tall pieces of this floor, sorted by left edge; <see cref="_occOn"/> holds the ones not fully opaque.</summary>
+        readonly List<Occ> _occ = new List<Occ>();
+        readonly List<int> _occOn = new List<int>();
+        float _occMaxW;
+        int _occFrame;
+        SpriteRenderer _silhouette;
+        float _silA, _silHeld;
+        const float OccAlpha = 0.35f, OccMargin = 0.1f, OccFade = 0.2f;
+
+        /// <summary>
+        /// A wall or tall piece drawn over the hero (sorted above it, its box over the hero's with a little margin) fades to
+        /// 0.35 and comes back when the hero has passed. When something still hides the hero (a piece mid-fade, or a big
+        /// effect over it) a flat silhouette of the hero is drawn above the world at low alpha. Real time, so a slow-motion
+        /// beat does not hold a wall solid.
+        /// </summary>
+        void Occlusion()
+        {
+            var hero = _world.Hero;
+            if (!_units.TryGetValue(hero.Id, out var hv) || !hv.Sr.enabled || hv.Sr.sprite == null) { ShowSilhouette(null, false); return; }
+            // The figure, not its 64×64 canvas: the middle half of the width, from the feet up (the canvas's empty sides
+            // overlapped walls the hero stood clear of).
+            var hb = hv.Sr.bounds;
+            float qx = hb.size.x * 0.25f;
+            float x0 = hb.min.x + qx - OccMargin, x1 = hb.max.x - qx + OccMargin, y0 = hb.min.y + 0.08f - OccMargin, y1 = hb.max.y + OccMargin;
+            int order = hv.Sr.sortingOrder;
+            int frame = ++_occFrame;
+            float step = Time.unscaledDeltaTime / OccFade * (1f - OccAlpha);
+
+            // First piece whose left edge could still reach the hero's box.
+            int lo = 0, hi = _occ.Count;
+            float from = x0 - _occMaxW;
+            while (lo < hi) { int mid = (lo + hi) >> 1; if (_occ[mid].MinX < from) lo = mid + 1; else hi = mid; }
+            for (int i = lo; i < _occ.Count; i++)
+            {
+                var o = _occ[i];
+                if (o.MinX > x1) break;
+                if (o.MaxX < x0 || o.MinY > y1 || o.MaxY < y0 || o.Sr.sortingOrder <= order) continue;
+                o.Seen = frame;
+                if (!o.On) { o.On = true; _occOn.Add(i); }
+                _occ[i] = o;
+            }
+
+            bool hidden = false;
+            for (int k = _occOn.Count - 1; k >= 0; k--)
+            {
+                int i = _occOn[k];
+                var o = _occ[i];
+                bool front = o.Seen == frame;
+                o.A = Mathf.MoveTowards(o.A, front ? OccAlpha : 1f, step);
+                if (front && o.A > 0.6f) hidden = true; // still mostly solid over the hero
+                o.Sr.color = new Color(o.Base.r, o.Base.g, o.Base.b, o.Base.a * o.A);
+                if (!front && o.A >= 1f) { o.On = false; _occOn[k] = _occOn[_occOn.Count - 1]; _occOn.RemoveAt(_occOn.Count - 1); }
+                _occ[i] = o;
+            }
+
+            // Not while the 휠윈드 spins: the hits round the hero are its own blades in the pack, and the ghost hid the raised
+            // greatsword a third of every spin (11-24). The ring riding on the hero already shows where it is.
+            if (!hidden && hero.Alive && hero.WhirlUntil <= _world.Time) hidden = Vfx.Cover(x0 + OccMargin, x1 - OccMargin, y0 + OccMargin, y1 - OccMargin, order) > 0.6f;
+            ShowSilhouette(hv, hidden && hero.Alive);
+        }
+
+        void ShowSilhouette(UnitView hv, bool on)
+        {
+            // 12-01: a burst that passes in a blink no longer lights the silhouette — only a cover that lasts (0.25 s).
+            _silHeld = on ? _silHeld + Time.unscaledDeltaTime : 0f;
+            on &= _silHeld >= 0.25f;
+            _silA = Mathf.MoveTowards(_silA, on ? 0.9f : 0f, Time.unscaledDeltaTime / 0.15f * 0.9f);
+            if (_silA <= 0f || hv == null)
+            {
+                if (_silhouette != null) _silhouette.enabled = false;
+                return;
+            }
+            if (_silhouette == null)
+            {
+                _silhouette = new GameObject("hero silhouette").AddComponent<SpriteRenderer>();
+                _silhouette.transform.SetParent(_root, false);
+                // The actor shader with its flash at full: a warm-lantern figure, no rim. 12-01 store stills: drawn over the
+                // whole hero, a flat cream fill read as a white blob in every hunt shot; now a faint fill and a bright
+                // 1-texel outline, so the hero still shows through and the line marks where it stands.
+                var mat = new Material(_heroMat);
+                if (mat.HasProperty(FlashId)) mat.SetColor(FlashId, new Color(1f, 0.86f, 0.6f, 1f));
+                if (mat.HasProperty(RimId)) mat.SetColor(RimId, new Color(1f, 1f, 1f, 0f));
+                if (mat.HasProperty("_BodyA")) mat.SetFloat("_BodyA", 0.22f);
+                if (mat.HasProperty("_OutlineColor")) mat.SetColor("_OutlineColor", new Color(1f, 0.86f, 0.6f, 1f));
+                _silhouette.sharedMaterial = mat;
+                _silhouette.sortingOrder = 30000; // over every world piece and effect, under the elite name plates
+            }
+            var t = hv.Sr.transform;
+            _silhouette.enabled = true;
+            _silhouette.sprite = hv.Sr.sprite;
+            _silhouette.flipX = hv.Sr.flipX;
+            _silhouette.transform.localPosition = t.localPosition;
+            _silhouette.transform.localScale = t.localScale;
+            _silhouette.color = new Color(1f, 1f, 1f, _silA);
         }
 
         readonly List<(SpriteRenderer sr, float t)> _ghosts = new List<(SpriteRenderer, float)>();
@@ -1696,6 +2133,11 @@ namespace Lanternkeeper.View
         /// flames round the feet while it burns, ice at the feet while frozen, slime while poisoned, stars over the head
         /// while stunned. One per enemy (frozen, burning, poisoned, stunned in that order), at most 24 a frame.
         /// </summary>
+        /// <summary>The four status loops' clip names, written out (perf 11-26: built per statused enemy per frame before).</summary>
+        static string StatusClip(string id) =>
+            id == "pvfx_status_frozen" ? "vfx/pvfx_status_frozen/whole" : id == "pvfx_status_burning" ? "vfx/pvfx_status_burning/whole"
+            : id == "pvfx_status_poisoned" ? "vfx/pvfx_status_poisoned/whole" : id == "pvfx_status_stun" ? "vfx/pvfx_status_stun/whole" : "vfx/" + id + "/whole";
+
         void DrawStatus(Unit u, UnitView v, float dt)
         {
             string id = null;
@@ -1705,7 +2147,7 @@ namespace Lanternkeeper.View
                 id = e.FreezeUntil > now ? "pvfx_status_frozen" : e.BurnTicks > 0 ? "pvfx_status_burning"
                     : e.DotTicks > 0 ? "pvfx_status_poisoned" : e.StunUntil > now ? "pvfx_status_stun" : null;
             }
-            if (id == null || !_catalog.TryGetClip($"vfx/{id}/whole", out var frames, out float fps, out _))
+            if (id == null || !_catalog.TryGetClip(StatusClip(id), out var frames, out float fps, out _))
             {
                 if (v.Status != null) v.Status.enabled = false;
                 v.StatusId = null;
@@ -1763,17 +2205,19 @@ namespace Lanternkeeper.View
             else v.AnimT += dt;
             int dir = IsoProjection.Dir8(u.Facing);
             bool done, flip;
-            if (u is Hero spinner && spinner.WhirlUntil > _world.Time && u.Alive && _catalog.HasAnim(v.Key, "attack"))
+            if (u is Hero spinner && spinner.WhirlUntil > _world.Time && u.Alive && (_catalog.HasAnim(v.Key, "spin") || _catalog.HasAnim(v.Key, "attack")))
             {
-                // 휠윈드: the swing's follow-through frame (blade held out) turned through the eight facings, two turns a
-                // second. The idle/walk frames spun before, the greatsword still on the back (희승 11-23: 너무 어색해).
+                // 휠윈드: a held pose turned through the eight facings, two turns a second. "spin" holds the greatsword
+                // high and level (희승 11-24: 칼 위로 들고 돌자); heroes without it use the swing's follow-through frame.
                 dir = 7 - ((int)(Time.time * 16f) & 7); // clockwise
-                v.Sr.sprite = _catalog.GetAnim(v.Key, "attack", dir, _catalog.Duration(v.Key, "attack") * 0.5f, false, 1f, out _, out flip);
+                v.Sr.sprite = _catalog.HasAnim(v.Key, "spin")
+                    ? _catalog.GetAnim(v.Key, "spin", dir, Time.time, true, 1f, out _, out flip)
+                    : _catalog.GetAnim(v.Key, "attack", dir, _catalog.Duration(v.Key, "attack") * 0.5f, false, 1f, out _, out flip);
                 done = v.AnimDone;
             }
             else v.Sr.sprite = _catalog.GetAnim(v.Key, v.Anim, dir, v.AnimT, v.AnimLoop, v.AnimSpeed, out done, out flip);
             v.Sr.flipX = flip;
-            v.AnimDone = done;
+            v.AnimDone = done && (v.AnimHold <= 0f || v.AnimT >= _catalog.Duration(v.Key, v.Anim, v.AnimSpeed) + v.AnimHold);
 
             // Procedural life for art without animation frames: breathing when idle, a hop when walking.
             float sx = v.BaseScale, sy = v.BaseScale, lift = 0f;
@@ -1781,6 +2225,26 @@ namespace Lanternkeeper.View
             {
                 if (moving) lift = Mathf.Abs(Mathf.Sin(Time.time * 9f + v.Phase)) * 0.05f;
                 else sy *= 1f + 0.025f * Mathf.Sin(Time.time * Mathf.PI + v.Phase);
+            }
+            if (u is Hero)
+            {
+                // Leap / roll / charge (view only, see HeroGround): height on an arc, the shadow left small on the ground,
+                // stretched off the ground, a lean into a charge or away from a roll, a squash on landing.
+                var lp = LeapOf(u.Id);
+                float lean = 0f, shadowK = 1f, k = lp.K;
+                if (lp.Landing) { v.Squash = Mathf.Max(v.Squash, lp.Kind == LeapKind.Roll ? 0.07f : 0.12f); lp.Landing = false; }
+                if (k < 1f && u.Alive)
+                {
+                    float arc = 4f * k * (1f - k);
+                    lift += lp.Height * arc;
+                    shadowK = 1f - 0.5f * arc * Mathf.Clamp01(lp.Height / 0.6f);
+                    if (lp.Kind == LeapKind.Leap) { float s = 0.1f * (1f - k); sx *= 1f - 0.6f * s; sy *= 1f + s; }
+                    else if (lp.Kind == LeapKind.Charge) lean = -lp.Side * 12f * (k < 0.85f ? 1f : (1f - k) / 0.15f);
+                    else lean = lp.Side * 14f * arc;
+                }
+                t.localRotation = Quaternion.Euler(0f, 0f, lean);
+                v.Shadow.transform.rotation = Quaternion.identity;
+                v.Shadow.transform.localScale = new Vector3(0.9f * shadowK, 0.45f * shadowK, 1f);
             }
             if (v.Squash > 0f)
             {
@@ -1813,6 +2277,8 @@ namespace Lanternkeeper.View
             float dl = Vec2.Dist(pos, heroPos);
             float lit = dl <= 7f ? 1f : Mathf.Lerp(1f, 0.45f, Mathf.Clamp01((dl - 7f) / 9f));
             c = new Color(c.r * lit, c.g * lit, c.b * lit, c.a);
+            // E3 격노: an enraged elite or boss stays washed red (the name over it shows once and fades).
+            if (u is Enemy enr && (enr.Enraged || enr.BossEnraged)) c = new Color(c.r, c.g * 0.62f, c.b * 0.55f, c.a);
             // Hit flash: a short white blend at most half way (d4 §6.4 — a full flash is too bright in the dark acts).
             // Hit flash through the shader (vertex colour cannot go past the art's own brightness).
             float flash = 0f;
@@ -1848,7 +2314,9 @@ namespace Lanternkeeper.View
                     v.Mpb.SetColor(RimId, rimLit ? Color.Lerp(baseRim, new Color(glow.r * 1.6f, glow.g * 1.6f, glow.b * 1.6f, 0.95f), Mathf.Clamp01(glow.a * 1.5f)) : baseRim);
                 }
                 v.RimSet = rimLit;
-                v.Sr.SetPropertyBlock(v.Mpb);
+                // Back at the material's own values (flash a 0, dissolve a 0, base rim): drop the block, so the renderer
+                // goes back into the SRP Batcher instead of keeping a block for the rest of its life (perf 11-26).
+                if (flash > 0f || dissolve > 0f || rimLit) v.Sr.SetPropertyBlock(v.Mpb); else v.Sr.SetPropertyBlock(null);
                 v.FlashSet = flash > 0f;
                 v.DissolveSet = dissolve > 0f;
             }
@@ -1859,12 +2327,65 @@ namespace Lanternkeeper.View
             {
                 v.Ring.enabled = u.Alive;
                 v.Ring.transform.position = world;
-                v.Ring.sortingOrder = FloorOrder + 60;
-                float r = (boss ? 2.2f : 1.25f) * (1f + 0.06f * Mathf.Sin(Time.time * 2.2f + v.Phase));
+                // The leader's ring lies over the party's floor fields (under the enemies' warnings, GroundOrder + 6), so
+                // the fields never bury it; the enemies' rings stay on the bare floor.
+                v.Ring.sortingOrder = v.Leader ? VfxPlayer.GroundOrder + 5 : FloorOrder + 60;
+                float r = (boss ? 2.2f : v.Leader ? 1.05f : 1.25f) * (1f + 0.06f * Mathf.Sin(Time.time * 2.2f + v.Phase));
                 v.Ring.transform.localScale = new Vector3(r * 1.414f / Mathf.Max(0.01f, sx), r * 0.707f / Mathf.Max(0.01f, sy), 1f);
-                var a = ActAccent[Mathf.Clamp(_act, 0, ActAccent.Length - 1)];
-                v.Ring.color = new Color(a.r, a.g, a.b, (0.45f + 0.15f * Mathf.Sin(Time.time * 2.2f + v.Phase)) * v.Fade);
+                var a = v.Leader ? new Color(1f, 0.86f, 0.5f) : ActAccent[Mathf.Clamp(_act, 0, ActAccent.Length - 1)];
+                v.Ring.color = new Color(a.r, a.g, a.b, ((v.Leader ? 0.75f : 0.45f) + 0.15f * Mathf.Sin(Time.time * 2.2f + v.Phase)) * v.Fade);
             }
+            if (v.Plate != null)
+            {
+                var pc = Camera.main;
+                bool under = false;
+                if (KeepOut.width > 0f && pc != null)
+                {
+                    var vp = pc.WorldToViewportPoint(v.Plate.transform.position); // the HUD is laid out on the screen, not on the camera's pixel box
+                    under = KeepOut.Contains(new Vector2(vp.x * Screen.width, vp.y * Screen.height));
+                }
+                if (v.Plate.enabled == under) v.Plate.enabled = !under;
+            }
+            if (v.Leader) LeaderMarker(u, v, t, sx, sy);
+        }
+
+        /// <summary>Screen box (pixels) where enemy name plates are not drawn: the HUD's menu column (11-26).</summary>
+        public Rect KeepOut;
+
+        /// <summary>
+        /// 11-25 party: a small lantern-gold diamond over the leader's head, over every effect (under the words), bobbing a
+        /// pixel — the leader stands in the boss's pack with three heroes and their fields, and a ring on the floor alone was
+        /// buried there (1125_endgame_readability.md §1: one's own hero reads first).
+        /// </summary>
+        void LeaderMarker(Unit u, UnitView v, Transform t, float sx, float sy)
+        {
+            if (v.Marker == null)
+            {
+                SpriteRenderer Diamond(string name, int order)
+                {
+                    var d = new GameObject(name).AddComponent<SpriteRenderer>();
+                    d.transform.SetParent(t, false);
+                    d.sharedMaterial = _material;
+                    d.sprite = _catalog.Get("ui/dot");
+                    d.sortingOrder = order;
+                    return d;
+                }
+                v.MarkerBack = Diamond("leader mark back", 30990);
+                v.Marker = Diamond("leader mark", 30991);
+            }
+            bool show = u.Alive && v.Sr.sprite != null;
+            v.Marker.enabled = v.MarkerBack.enabled = show;
+            if (!show) return;
+            // Whole art pixels: the dot sprite is 2 px, so 4x is an 8-px diamond in a 12-px dark outline (unit scale undone).
+            float top = v.Sr.sprite.bounds.max.y + 0.18f / Mathf.Max(0.01f, sy) + (Mathf.Sin(Time.time * 3f) > 0f ? 1f / 64f : 0f) / Mathf.Max(0.01f, sy);
+            foreach (var (d, s) in new[] { (v.Marker, 4f), (v.MarkerBack, 6f) })
+            {
+                d.transform.localPosition = new Vector3(0f, top, 0f);
+                d.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                d.transform.localScale = new Vector3(s / Mathf.Max(0.01f, sx), s / Mathf.Max(0.01f, sy), 1f);
+            }
+            v.Marker.color = new Color(1f, 0.86f, 0.5f, v.Fade);
+            v.MarkerBack.color = new Color(0.08f, 0.04f, 0.02f, 0.9f * v.Fade);
         }
 
     }

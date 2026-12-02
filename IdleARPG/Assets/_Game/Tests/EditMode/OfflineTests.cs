@@ -15,13 +15,13 @@ namespace Lanternkeeper.Tests
         }
 
         [Test]
-        public void Caps_at_8_hours_and_80_percent()
+        public void Caps_at_12_hours_and_80_percent()
         {
             var w = WithRates(10f, 100f);
             var r = w.ApplyOffline(20 * 3600);
-            Assert.That(r.CappedSeconds, Is.EqualTo(8 * 3600));
-            Assert.That(r.Kills, Is.EqualTo((int)System.Math.Round(10 * 480 * 0.8)));
-            Assert.That(r.XpGained, Is.EqualTo((long)System.Math.Round(100 * 480 * 0.8)));
+            Assert.That(r.CappedSeconds, Is.EqualTo(12 * 3600));
+            Assert.That(r.Kills, Is.EqualTo((int)System.Math.Round(10 * 720 * 0.8)));
+            Assert.That(r.XpGained, Is.EqualTo((long)System.Math.Round(100 * 720 * 0.8)));
             Assert.That(r.LevelAfter, Is.GreaterThan(r.LevelBefore));
         }
 

@@ -43,29 +43,35 @@ namespace Lanternkeeper.Tests
         }
 
         [Test]
-        public void Masterwork_raises_every_stat_of_the_item_by_eight_percent_a_step()
+        public void Enhance_raises_every_stat_of_the_item_by_four_percent_a_step_up_to_ten()
         {
             var w = Rich();
             var spot = EquipSpot.Weapon;
             var item = w.Hero.Gear[spot];
             float before = item.Sum(Stat.FlatDamage);
             int ash = w.Bag.AshShards;
-            Assert.That(w.Masterwork(spot), Is.True);
-            Assert.That(item.Masterwork, Is.EqualTo(1));
-            Assert.That(item.Sum(Stat.FlatDamage), Is.EqualTo(before * 1.08f).Within(1e-3f));
-            Assert.That(w.Bag.AshShards, Is.EqualTo(ash - SimWorld.MasterworkCost(0).ash));
-            for (int i = 1; i < SimWorld.MaxMasterwork; i++) w.Masterwork(spot);
-            Assert.That(w.Masterwork(spot), Is.False, "caps at +12");
+            var r = w.Enhance(spot); // +1 is a sure step
+            Assert.That(r.Tries, Is.EqualTo(1));
+            Assert.That(item.Enhance, Is.EqualTo(1));
+            Assert.That(item.Sum(Stat.FlatDamage), Is.EqualTo(before * 1.04f).Within(1e-3f));
+            Assert.That(w.Bag.AshShards, Is.EqualTo(ash - 30));
+            w.Bag.AshShards = 1000000; w.Bag.LanternOil = 100000;
+            var run = w.EnhanceTo(spot, SimWorld.MaxEnhance);
+            Assert.That(item.Enhance, Is.EqualTo(SimWorld.MaxEnhance));
+            Assert.That(item.Sum(Stat.FlatDamage), Is.EqualTo(before * 1.60f).Within(1e-3f), "+60% at +10");
+            Assert.That(w.Enhance(spot).Tries, Is.EqualTo(0), "caps at +10");
+            Assert.That(run.Tries, Is.GreaterThanOrEqualTo(9));
         }
 
         [Test]
-        public void Oil_store_lengthens_the_offline_cap_to_sixteen_hours()
+        public void Oil_store_lengthens_the_offline_cap_to_twenty_four_hours()
         {
             var w = Rich();
-            Assert.That(w.OfflineCapSeconds, Is.EqualTo(8 * 3600));
+            Assert.That(w.OfflineCapSeconds, Is.EqualTo(12 * 3600));
+            Assert.That(OfflineRules.CapSeconds, Is.EqualTo(12 * 3600));
             for (int i = 0; i < 10; i++) w.UpgradeOilStore();
             Assert.That(w.OilStoreLevel, Is.EqualTo(SimWorld.MaxOilStore));
-            Assert.That(w.OfflineCapSeconds, Is.EqualTo(16 * 3600));
+            Assert.That(w.OfflineCapSeconds, Is.EqualTo(24 * 3600));
         }
 
         [Test]
@@ -74,13 +80,15 @@ namespace Lanternkeeper.Tests
             var w = Rich();
             w.UpgradeOilStore();
             w.UpgradeCartographer();
-            w.Masterwork(EquipSpot.Weapon);
+            w.Enhance(EquipSpot.Weapon);
+            w.Hero.Gear[EquipSpot.Weapon].EnhanceMeter = 450;
             Assert.That(SaveSystem.TryDecode(SaveSystem.Encode(w.ToSave()), out var d), Is.True);
             var b = SimWorld.FromSave(d);
             Assert.That(b.CampUnlocked, Is.True);
             Assert.That(b.OilStoreLevel, Is.EqualTo(1));
             Assert.That(b.CartographerLevel, Is.EqualTo(1));
-            Assert.That(b.Hero.Gear[EquipSpot.Weapon]?.Masterwork, Is.EqualTo(1));
+            Assert.That(b.Hero.Gear[EquipSpot.Weapon]?.Enhance, Is.EqualTo(1));
+            Assert.That(b.Hero.Gear[EquipSpot.Weapon]?.EnhanceMeter, Is.EqualTo(450), "장인의 기운 is saved with the piece");
         }
     }
 }

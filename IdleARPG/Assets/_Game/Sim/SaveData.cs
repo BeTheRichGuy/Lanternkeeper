@@ -26,7 +26,11 @@ namespace Lanternkeeper.Sim
         public long WickXp;
         public float HpFraction = 1f;
         public int FloorIndex, Deaths, Kills, NextItemUid = 1, AshShards, LanternOil;
+        /// <summary>11-25 신화 조각 (from salvaging relics and mythics; the altar makes a mythic of them). Old saves: 0.</summary>
+        public int MythicShards;
         public bool FirstLegendaryGiven;
+        /// <summary>GDD §8.1: the act II boss's promised first unique has come (old saves: false — one more unique at the next act boss from act II on).</summary>
+        public bool FirstUniqueGiven;
         public int Filter = (int)FilterPreset.Normal;
         /// <summary>자동 분해: drops of this rarity or lower go to ash as they fall (−1 off); see <see cref="SimWorld.AutoSalvage"/>.</summary>
         public int AutoSalvage = (int)Rarity.Common;
@@ -89,6 +93,39 @@ namespace Lanternkeeper.Sim
         public bool TreeAuto = true;
         public List<string> LegacyEvolved = new List<string>();
         public List<int> ResonanceCounts = new List<int>();
+        /// <summary>UX plan D2: menus opened (<see cref="MenuId"/>) and the ones whose window was looked at (old saves: empty,
+        /// so their progress opens everything it has reached, without a NEW badge).</summary>
+        public List<int> MenusOpened = new List<int>(), MenusSeen = new List<int>();
+        /// <summary>P2-18 장비 도감: ids of the uniques and legendary powers that have dropped (old saves: empty, then filled from what is worn and bagged).</summary>
+        public List<string> SeenUniques = new List<string>(), SeenPowers = new List<string>();
+        /// <summary>11-25: ids of the mythics found (old saves: empty).</summary>
+        public List<string> SeenMythics = new List<string>();
+        /// <summary>P2-32 로드아웃 3개 and the one in use (old saves: none, so loadout 1 is the setup they load with).</summary>
+        public List<Loadout> Loadouts = new List<Loadout>();
+        public int LoadoutIndex;
+        /// <summary>P2-33 이정표 달력: time hunted, marks reached, kills at the last mark (old saves: 0 / 0 / −1, so the
+        /// calendar starts at their load).</summary>
+        public double HuntSeconds;
+        public int Milestones;
+        public int MilestoneKills = -1;
+        /// <summary>11-25 악몽 던전 (Nightmare.cs): the account's door, best tier, next tier, first clears and run log as this
+        /// character carries them (the View merges it with account_nightmare.txt). Old saves: the defaults (shut, tier 1).</summary>
+        public NightmareRecord Nightmare = new NightmareRecord();
+        /// <summary>11-25 돌아갈 마을 (SimWorld.Town): visits, lines heard, the peddler's shelves (slot×4 + premium 2 + sold 1),
+        /// the day's board as parallel lists, the trophy hall. Old saves: none of it — TownSaved false backfills the hall.</summary>
+        public bool TownSaved;
+        public int TownVisits, TownLinesCount;
+        public List<string> TownLinesHeard = new List<string>();
+        public int PeddlerRestocks, PeddlerBosses, PeddlerSeen;
+        public List<int> PeddlerStock = new List<int>();
+        public int BoardDay, BoardSeenDay;
+        public bool BoardClaimed;
+        public List<int> BoardKinds = new List<int>(), BoardElems = new List<int>(), BoardTargets = new List<int>(), BoardPoints = new List<int>(), BoardProgress = new List<int>();
+        public List<TrophyEntry> Trophies = new List<TrophyEntry>();
+        public int TrophiesSeen;
+        /// <summary>11-25 데모판 (Edition): true once a demo build has written this save, and kept by the full game (for
+        /// analytics only; no rule reads it). Old saves: false.</summary>
+        public bool DemoOrigin;
     }
 
     [Serializable]

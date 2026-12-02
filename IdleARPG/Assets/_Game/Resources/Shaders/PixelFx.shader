@@ -178,7 +178,7 @@ Shader "Lanternkeeper/PixelFx"
         {
             float r = length(p), a = atan2(p.y, p.x);
             float open = EaseOut(saturate(t / 0.25));
-            float spin = t * 2.2 + _Seed * 6.283;
+            float spin = t * 2.2 * (_Param < 0 ? -1.0 : 1.0) + _Seed * 6.283; // _Param < 0: the other way (a stacked layer)
             float outer = saturate(1.0 - abs(r - 0.9 * open) / 0.035);
             float inner = saturate(1.0 - abs(r - 0.66 * open) / 0.03);
             float band = step(0.7 * open, r) * step(r, 0.86 * open);
@@ -203,11 +203,12 @@ Shader "Lanternkeeper/PixelFx"
         float Warn(float2 p, float t)
         {
             float r = length(p), a = atan2(p.y, p.x);
-            float rim = saturate(1.0 - abs(r - 0.92) / 0.06);
+            float over = _Param > 0.0 ? 1.0 : 0.0;                       // the layer drawn over every effect: a heavy rim, a faint fill (critique 14)
+            float rim = saturate(1.0 - abs(r - 0.92) / lerp(0.06, 0.11, over));
             float dash = step(0.35, frac(a * 16.0 / 6.283 - _Time.y * 1.5));
-            float fill = step(r, 0.92 * EaseOut(t)) * (0.32 + 0.25 * t);
+            float fill = step(r, 0.92 * EaseOut(t)) * (0.32 + 0.25 * t) * lerp(1.0, 0.45, over);
             float flash = step(0.86, t) * step(t, 0.95) * step(r, 0.95);
-            return max(max(rim * lerp(0.55, 0.9, dash), fill), flash * 1.0);
+            return max(max(rim * lerp(lerp(0.55, 0.9, over), 1.0, dash), fill), flash * 1.0);
         }
 
         half4 Frag(Varyings i) : SV_Target

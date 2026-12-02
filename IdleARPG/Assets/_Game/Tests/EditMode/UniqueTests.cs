@@ -16,16 +16,21 @@ namespace Lanternkeeper.Tests
     {
         static readonly Dictionary<string, string[]> Expected = new Dictionary<string, string[]>
         {
-            { "ashknight",  new[] { "unquenched_wick", "dead_kings_seal", "gravekeepers_oath", "furnace_heart", "crown_of_cinders" } },
-            { "oathknight", new[] { "unquenched_wick", "dead_kings_seal", "judges_vow", "pilgrims_grasp", "silent_vow" } },
-            { "windhunter", new[] { "unquenched_wick", "dead_kings_seal", "stormstring", "galewalkers", "hawkeye_hood" } },
-            { "starseer",   new[] { "unquenched_wick", "dead_kings_seal", "fallen_star_staff", "constellation_robe", "timeeater_sash" } },
+            // P2-24 2차 확장: five shared and five of the class's own.
+            { "ashknight",  new[] { "unquenched_wick", "dead_kings_seal", "returning_ember", "last_rosary", "soulreaper_belt",
+                                    "gravekeepers_oath", "furnace_heart", "crown_of_cinders", "faultline_fists", "voidwalker_greaves" } },
+            { "oathknight", new[] { "unquenched_wick", "dead_kings_seal", "returning_ember", "last_rosary", "soulreaper_belt",
+                                    "judges_vow", "pilgrims_grasp", "silent_vow", "rime_censer", "bellwarden_plate" } },
+            { "windhunter", new[] { "unquenched_wick", "dead_kings_seal", "returning_ember", "last_rosary", "soulreaper_belt",
+                                    "stormstring", "galewalkers", "hawkeye_hood", "plaguebearer", "thundercall_bracers" } },
+            { "starseer",   new[] { "unquenched_wick", "dead_kings_seal", "returning_ember", "last_rosary", "soulreaper_belt",
+                                    "fallen_star_staff", "constellation_robe", "timeeater_sash", "eye_of_the_void", "comet_circlet" } },
         };
 
         [Test]
         public void Every_unique_has_lore_its_own_power_and_its_own_stats()
         {
-            Assert.That(ItemData.Uniques.Length, Is.EqualTo(14));
+            Assert.That(ItemData.Uniques.Length, Is.EqualTo(25));
             var powers = new HashSet<string>();
             var statSets = new HashSet<string>();
             foreach (var u in ItemData.Uniques)
@@ -82,9 +87,9 @@ namespace Lanternkeeper.Tests
                     seen.Add(it.EssenceId);
                 }
                 if (cls == "starseer") Assert.That(seen.Intersect(ashOnly), Is.Empty, "a 별점술사 never finds a 휠윈드 power");
-                // Two powers of its own per class, and they do drop.
+                // Powers of its own per class (P2-24: three each; the 잿불기사 has two besides its two oldest), and they do drop.
                 int own = ItemData.Essences.Count(e => !e.UniqueOnly && e.Classes != null && e.Classes.Length == 1 && e.Classes[0] == cls && !new[] { "ember_echo", "wide_whirl" }.Contains(e.Id));
-                Assert.That(own, Is.EqualTo(2), cls);
+                Assert.That(own, Is.EqualTo(cls == "ashknight" ? 2 : 3), cls);
                 foreach (var e in ItemData.Essences.Where(e => !e.UniqueOnly && e.Fits(cls))) Assert.That(seen, Has.Member(e.Id), cls + " never rolled " + e.Id);
             }
         }
@@ -112,6 +117,24 @@ namespace Lanternkeeper.Tests
         [TestCase("star_fall", "starseer", 0, SimEventType.Cast, "meteor")]
         [TestCase("orbit_stars", "starseer", 2, SimEventType.Shot, "star_orb")]
         [TestCase("time_eater", "starseer", 0, SimEventType.Cast, "time_stop")]
+        // P2-24 2차 확장
+        [TestCase("aura_smite", "oathknight", 0, SimEventType.Cast, "thunderstorm_bolt")]
+        [TestCase("tempest_eye", "windhunter", 0, SimEventType.Cast, "thunderstorm_bolt")]
+        [TestCase("nova_wave", "starseer", 5, SimEventType.Cast, "supernova_echo")]
+        [TestCase("chain_shards", "ashknight", 2, SimEventType.Shot, "star_orb")]
+        [TestCase("res_echo", "ashknight", 1, SimEventType.Cast, "frost_nova")]
+        [TestCase("cast_echo", "ashknight", 1, SimEventType.Cast, "cinder_echo_burst")]
+        [TestCase("resonance_motes", "ashknight", 1, SimEventType.Shot, "star_orb")]
+        [TestCase("last_prayer", "ashknight", 1, SimEventType.Cast, "rewind")]
+        [TestCase("soul_harvest", "ashknight", 0, SimEventType.Shot, "star_bolt")]
+        [TestCase("fault_rend", "ashknight", 1, SimEventType.Cast, "fissure_burst")]
+        [TestCase("void_vortex", "ashknight", 0, SimEventType.Cast, "gravity_well")]
+        [TestCase("frost_censer", "oathknight", 2, SimEventType.Cast, "warding_sigil")]
+        [TestCase("overload_bells", "oathknight", 2, SimEventType.Cast, "bell_of_judgment")]
+        [TestCase("plague_harvest", "windhunter", 0, SimEventType.Cast, "viper_burst")]
+        [TestCase("thunder_bracers", "windhunter", 0, SimEventType.Shot, "chain_lightning")]
+        [TestCase("void_heart", "starseer", 0, SimEventType.Cast, "black_hole")]
+        [TestCase("meteor_shower", "starseer", 0, SimEventType.Cast, "meteor")]
         public void Each_new_power_shows_on_screen(string essence, string cls, int preset, SimEventType type, string skillId)
         {
             int without = Count(cls, preset, null, type, skillId, out _);
@@ -122,6 +145,15 @@ namespace Lanternkeeper.Tests
 
         /// <summary>Lv30 with a set of rares in act III, the power (or none) on the belt, two minutes of play.</summary>
         static int Count(string cls, int preset, string essence, SimEventType type, string skillId, out SimWorld w)
+        {
+            // Two chaotic two-minute runs compared by event counts: monster AI (E3, 11-25) is held off so only the power differs.
+            bool ai = SimWorld.MonsterAi;
+            SimWorld.MonsterAi = false;
+            try { return CountRun(cls, preset, essence, type, skillId, out w); }
+            finally { SimWorld.MonsterAi = ai; }
+        }
+
+        static int CountRun(string cls, int preset, string essence, SimEventType type, string skillId, out SimWorld w)
         {
             w = new SimWorld(11, cls);
             w.Hero.Level = 30;

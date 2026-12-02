@@ -1,3 +1,4 @@
+using System.Linq;
 using Lanternkeeper.Sim;
 using Lanternkeeper.View;
 using NUnit.Framework;
@@ -23,12 +24,40 @@ namespace Lanternkeeper.Tests
             return dealt;
         }
 
+        /// <summary>11-24 P2-28 (재기획 §8): stances change behaviour only — the same blows land for the same damage.</summary>
         [Test]
-        public void Charge_hits_harder_and_careful_softer()
+        public void Stance_does_not_change_damage_dealt_or_taken()
         {
             float bal = DamageDealt(Stance.Balanced);
-            Assert.That(DamageDealt(Stance.Charge) / bal, Is.EqualTo(1.12f).Within(1e-3f));
-            Assert.That(DamageDealt(Stance.Careful) / bal, Is.EqualTo(0.92f).Within(1e-3f));
+            Assert.That(bal, Is.GreaterThan(0f));
+            Assert.That(DamageDealt(Stance.Charge), Is.EqualTo(bal).Within(1e-3f));
+            Assert.That(DamageDealt(Stance.Careful), Is.EqualTo(bal).Within(1e-3f));
+            Assert.That(DamageTaken(Stance.Balanced), Is.GreaterThan(0f));
+            Assert.That(DamageTaken(Stance.Charge), Is.EqualTo(DamageTaken(Stance.Balanced)).Within(1e-3f));
+            Assert.That(DamageTaken(Stance.Careful), Is.EqualTo(DamageTaken(Stance.Balanced)).Within(1e-3f));
+        }
+
+        [Test]
+        public void Charge_stance_is_called_dolgyeok()
+        {
+            Assert.That(SimWorld.StanceName(Stance.Charge), Is.EqualTo("돌격"));
+            Assert.That(GameText.Glossary.Any(g => g.Item2.Contains("맹공")), Is.False);
+        }
+
+        static float DamageTaken(Stance stance)
+        {
+            var w = new SimWorld(44) { Stance = stance };
+            w.ClearEnemies();
+            w.Hero.Stats.Hp = w.Hero.Stats.MaxHp = 1e6f;
+            var e = w.SpawnEnemy(new EnemyDef { Id = "test", MaxHp = 1e9f, Damage = 5f, MoveSpeed = 0f }, w.Hero.Pos + new Vec2(0.6f, 0f));
+            e.Aggro = true;
+            float taken = 0f;
+            for (int i = 0; i < 150; i++)
+            {
+                w.Tick();
+                foreach (var ev in w.Events) if (ev.Type == SimEventType.Hit && ev.TargetId == w.Hero.Id) taken += ev.Value;
+            }
+            return taken;
         }
 
         [Test]

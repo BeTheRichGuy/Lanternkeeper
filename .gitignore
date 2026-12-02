@@ -20,3 +20,11 @@ IdleARPG/Screenshots/
 # Local-only agent settings (.codex/config.toml holds an API token)
 .claude/settings.local.json
 .codex/
+
+# Downloaded third-party repos for research (never import into the project)
+research_dl/
+
+# Unity crash-recovery scenes and Python caches
+IdleARPG/Assets/_Recovery/
+IdleARPG/Assets/_Recovery.meta
+__pycache__/

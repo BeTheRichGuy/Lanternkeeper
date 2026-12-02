@@ -87,5 +87,15 @@ namespace Lanternkeeper.Tests
             Assert.That(leg / (float)n, Is.EqualTo(ItemGen.LegendaryWeight / total).Within(0.002f));
             Assert.That(uni, Is.EqualTo(0), "no uniques below Lv15");
         }
+
+        [Test]
+        public void Tooltip_asks_for_a_total_row_when_enhance_changes_the_sum()
+        {
+            var it = ItemGen.Roll(new SimRng(3), 1, 20, Rarity.Rare);
+            var stat = it.Affixes[0].Stat;
+            Assert.That(Lanternkeeper.View.ItemTooltip.HasHiddenBonus(it, stat), Is.False, "plain piece: the rows are the whole sum");
+            it.Enhance = 4;
+            Assert.That(Lanternkeeper.View.ItemTooltip.HasHiddenBonus(it, stat), Is.True, "강화 is in Sum but not in the rows");
+        }
     }
 }

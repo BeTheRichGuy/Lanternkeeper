@@ -45,11 +45,11 @@ namespace Lanternkeeper.Sim
                 case Sigil.DeepMark: return "깊은 각인";
                 case Sigil.Conductor: return "전도체";
                 case Sigil.Ripple: return "파문";
-                case Sigil.ToEmber: return "변환: 잿불";
-                case Sigil.ToFrost: return "변환: 서리";
-                case Sigil.ToShock: return "변환: 전격";
-                case Sigil.ToRot: return "변환: 부패";
-                case Sigil.ToVoid: return "변환: 공허";
+                case Sigil.ToEmber: return "변환: 화염";
+                case Sigil.ToFrost: return "변환: 냉기";
+                case Sigil.ToShock: return "변환: 번개";
+                case Sigil.ToRot: return "변환: 독";
+                case Sigil.ToVoid: return "변환: 암흑";
                 case Sigil.EmberGround: return "잔불 지대";
                 case Sigil.Leech: return "흡혈";
                 case Sigil.Rewind: return "되감기";
@@ -250,6 +250,8 @@ namespace Lanternkeeper.Sim
         public string[] Priority;  // which skills to take first while the ring is still small
         /// <summary>Talent branch this build leans on (0 offense, 1 defense, 2 synergy).</summary>
         public int TalentFocus = 2;
+        /// <summary>UX plan F5: how the set plays, in a few words (the 추천 배치 tab's hover line).</summary>
+        public string Blurb;
     }
 
     /// <summary>Ashknight (잿불기사) skills, evolutions and recommended rings. All numbers live here.</summary>
@@ -566,82 +568,82 @@ namespace Lanternkeeper.Sim
         /// <summary>Recommended rings (§8). The player can switch between them; the ring fills in as skills unlock.</summary>
         public static readonly RingPreset[] Presets =
         {
-            new RingPreset { Name = "휠윈드", TalentFocus = 0, Ring = new[] { "ember_whirl", "ash_leap", "ember_slash", "heat_absorb" },
+            new RingPreset { Name = "휠윈드", Blurb = "돌며 무리 정리", TalentFocus = 0, Ring = new[] { "ember_whirl", "ash_leap", "ember_slash", "heat_absorb" },
                 Sigils = new[] { Sigil.Wide, Sigil.Conductor, Sigil.Echo, Sigil.Leech }, Ultimate = "undying_flame",
                 Priority = new[] { "ember_whirl", "ember_slash", "ash_leap", "heat_absorb", "frost_brand", "storm_cleave" } },
-            new RingPreset { Name = "파쇄 순환", TalentFocus = 0, Ring = new[] { "ember_slash", "frost_brand", "storm_cleave", "ember_whirl" },
+            new RingPreset { Name = "파쇄 순환", Blurb = "낙인을 터뜨리는 연계", TalentFocus = 0, Ring = new[] { "ember_slash", "frost_brand", "storm_cleave", "ember_whirl" },
                 Sigils = new[] { Sigil.DeepMark, Sigil.Feed, Sigil.Chain, Sigil.Wide }, Ultimate = "forge_judgment",
                 Priority = new[] { "ember_slash", "ember_whirl", "frost_brand", "storm_cleave", "ash_leap", "heat_absorb" } },
-            new RingPreset { Name = "붕괴 몰이", Ring = new[] { "chain_hook", "ember_slash", "ember_whirl", "cinder_echo" },
+            new RingPreset { Name = "붕괴 몰이", Blurb = "끌어모아 연쇄 폭발", Ring = new[] { "chain_hook", "ember_slash", "ember_whirl", "cinder_echo" },
                 Sigils = new[] { Sigil.Throng, Sigil.DeepMark, Sigil.Ripple, Sigil.Conductor }, Ultimate = "undying_flame",
                 Priority = new[] { "ember_slash", "ember_whirl", "chain_hook", "cinder_echo", "ash_leap", "frost_brand" } },
-            new RingPreset { Name = "전파 폭주", Ring = new[] { "molten_heart", "ember_whirl", "fissure", "forge_strike" },
+            new RingPreset { Name = "전파 폭주", Blurb = "사망 연쇄 중심", Ring = new[] { "molten_heart", "ember_whirl", "fissure", "forge_strike" },
                 Sigils = new[] { Sigil.Conductor, Sigil.Ripple, Sigil.Split, Sigil.Execute }, Ultimate = "undying_flame",
                 Priority = new[] { "ember_whirl", "ember_slash", "forge_strike", "molten_heart", "fissure", "ash_leap", "frost_brand" } },
-            new RingPreset { Name = "서리불꽃 요새", TalentFocus = 1, Ring = new[] { "frostfire_aura", "ember_slash", "smith_hammer", "thorn_mail" },
+            new RingPreset { Name = "서리불꽃 요새", Blurb = "맞으며 반격", TalentFocus = 1, Ring = new[] { "frostfire_aura", "ember_slash", "smith_hammer", "thorn_mail" },
                 Sigils = new[] { Sigil.Wide, Sigil.DeepMark, Sigil.Echo, Sigil.EmberGround }, Ultimate = "forge_judgment",
                 Priority = new[] { "ember_slash", "ember_whirl", "frost_brand", "thorn_mail", "heat_absorb", "frostfire_aura", "smith_hammer" } },
         };
 
         public static readonly RingPreset[] OathPresets =
         {
-            new RingPreset { Name = "축복의 망치", TalentFocus = 0, Ring = new[] { "blessed_hammer", "hallowed_aura", "heaven_spears", "judgment" },
+            new RingPreset { Name = "축복의 망치", Blurb = "주변 광역 정리", TalentFocus = 0, Ring = new[] { "blessed_hammer", "hallowed_aura", "heaven_spears", "judgment" },
                 Sigils = new[] { Sigil.Wide, Sigil.Feed, Sigil.Split, Sigil.Echo }, Ultimate = "grand_judgment",
                 Priority = new[] { "blessed_hammer", "zeal", "hallowed_aura", "judgment", "heaven_spears", "consecrate" } },
-            new RingPreset { Name = "열성", TalentFocus = 0, Ring = new[] { "zeal", "hallowed_aura", "holy_charge", "judgment" },
+            new RingPreset { Name = "열성", Blurb = "단일 대상 · 보스용", TalentFocus = 0, Ring = new[] { "zeal", "hallowed_aura", "holy_charge", "judgment" },
                 Sigils = new[] { Sigil.Haste, Sigil.Leech, Sigil.Conductor, Sigil.Echo }, Ultimate = "grand_judgment",
                 Priority = new[] { "zeal", "blessed_hammer", "hallowed_aura", "judgment", "holy_charge", "shield_bash" } },
-            new RingPreset { Name = "심판의 순환", TalentFocus = 0, Ring = new[] { "shield_bash", "warding_sigil", "judgment", "hallowed_aura" },
+            new RingPreset { Name = "심판의 순환", Blurb = "기절시키고 과부하", TalentFocus = 0, Ring = new[] { "shield_bash", "warding_sigil", "judgment", "hallowed_aura" },
                 Sigils = new[] { Sigil.DeepMark, Sigil.Feed, Sigil.Echo, Sigil.Wide }, Ultimate = "grand_judgment",
                 Priority = new[] { "shield_bash", "hallowed_aura", "rallying_cry", "judgment", "oath_barrier", "consecrate" } },
-            new RingPreset { Name = "순교자", Ring = new[] { "rallying_cry", "martyr_chains", "consecrate", "bell_of_judgment" },
+            new RingPreset { Name = "순교자", Blurb = "묶어 두고 대지로 버티기", Ring = new[] { "rallying_cry", "martyr_chains", "consecrate", "bell_of_judgment" },
                 Sigils = new[] { Sigil.Throng, Sigil.Conductor, Sigil.Wide, Sigil.Feed }, Ultimate = "sanctuary",
                 Priority = new[] { "shield_bash", "hallowed_aura", "rallying_cry", "judgment", "martyr_chains", "consecrate", "bell_of_judgment" } },
-            new RingPreset { Name = "불굴의 성벽", TalentFocus = 1, Ring = new[] { "oath_barrier", "shield_throw", "grace_echo", "unbroken_vow" },
+            new RingPreset { Name = "불굴의 성벽", Blurb = "보호막과 반격으로 버티기", TalentFocus = 1, Ring = new[] { "oath_barrier", "shield_throw", "grace_echo", "unbroken_vow" },
                 Sigils = new[] { Sigil.EmberGround, Sigil.Chain, Sigil.Echo, Sigil.Conductor }, Ultimate = "sanctuary",
                 Priority = new[] { "shield_bash", "hallowed_aura", "oath_barrier", "judgment", "shield_throw", "holy_charge" } },
         };
 
         public static readonly RingPreset[] WindPresets =
         {
-            new RingPreset { Name = "속사 · 갈래 화살", TalentFocus = 0, Ring = new[] { "chain_arrow", "gale_volley", "arrow_rain", "storm_eye" },
+            new RingPreset { Name = "속사 · 갈래 화살", Blurb = "빠른 화살 연사", TalentFocus = 0, Ring = new[] { "chain_arrow", "gale_volley", "arrow_rain", "storm_eye" },
                 Sigils = new[] { Sigil.DeepMark, Sigil.Haste, Sigil.Wide, Sigil.Feed }, Ultimate = "thunderstorm",
                 Priority = new[] { "chain_arrow", "gale_volley", "whirling_blades", "roll_shot", "arrow_rain", "storm_eye" } },
-            new RingPreset { Name = "역병 전도", Ring = new[] { "venom_arrow", "chain_arrow", "rot_cloud", "arrow_rain" },
+            new RingPreset { Name = "역병 전도", Blurb = "독 퍼뜨리기", Ring = new[] { "venom_arrow", "chain_arrow", "rot_cloud", "arrow_rain" },
                 Sigils = new[] { Sigil.DeepMark, Sigil.Chain, Sigil.Wide, Sigil.Feed }, Ultimate = "thunderstorm",
                 Priority = new[] { "chain_arrow", "whirling_blades", "venom_arrow", "roll_shot", "shock_trap", "rot_cloud" } },
-            new RingPreset { Name = "덫 사냥꾼", Ring = new[] { "hunters_mark", "wind_path", "shock_trap", "viper_nest" },
+            new RingPreset { Name = "덫 사냥꾼", Blurb = "덫과 둥지 연쇄", Ring = new[] { "hunters_mark", "wind_path", "shock_trap", "viper_nest" },
                 Sigils = new[] { Sigil.Ripple, Sigil.Throng, Sigil.Conductor, Sigil.Conductor }, Ultimate = "hunt_time",
                 Priority = new[] { "chain_arrow", "whirling_blades", "venom_arrow", "shock_trap", "wind_path", "hunters_mark" } },
-            new RingPreset { Name = "폭풍의 눈", TalentFocus = 0, Ring = new[] { "storm_eye", "chain_arrow", "gale_volley", "void_lance" },
+            new RingPreset { Name = "폭풍의 눈", Blurb = "몰아치는 연사와 관통", TalentFocus = 0, Ring = new[] { "storm_eye", "chain_arrow", "gale_volley", "void_lance" },
                 Sigils = new[] { Sigil.Haste, Sigil.Chain, Sigil.Wide, Sigil.Focus }, Ultimate = "thunderstorm",
                 Priority = new[] { "chain_arrow", "whirling_blades", "venom_arrow", "storm_eye", "roll_shot", "wind_path" } },
-            new RingPreset { Name = "도탄 사수", TalentFocus = 0, Ring = new[] { "ricochet_arrow", "chain_arrow", "arrow_rain", "gale_volley" },
+            new RingPreset { Name = "도탄 사수", Blurb = "튕기는 화살 · 좁은 방에 강함", TalentFocus = 0, Ring = new[] { "ricochet_arrow", "chain_arrow", "arrow_rain", "gale_volley" },
                 Sigils = new[] { Sigil.Split, Sigil.Chain, Sigil.Wide, Sigil.Wide }, Ultimate = "thunderstorm",
                 Priority = new[] { "chain_arrow", "whirling_blades", "venom_arrow", "ricochet_arrow", "roll_shot", "arrow_rain" } },
         };
 
         public static readonly RingPreset[] StarPresets =
         {
-            new RingPreset { Name = "잿불", TalentFocus = 0, Ring = new[] { "fireball", "combustion", "meteor", "nebula_burst" },
+            new RingPreset { Name = "화염", Blurb = "화상을 모아 폭발", TalentFocus = 0, Ring = new[] { "fireball", "combustion", "meteor", "nebula_burst" },
                 Sigils = new[] { Sigil.Wide, Sigil.Execute, Sigil.Split, Sigil.Wide }, Ultimate = "star_collapse",
                 Priority = new[] { "fireball", "combustion", "meteor", "nebula_burst", "supernova" } },
-            new RingPreset { Name = "서리", TalentFocus = 0, Ring = new[] { "ice_bolt", "ice_shatter", "frost_nova", "blizzard" },
+            new RingPreset { Name = "냉기", Blurb = "빙결 후 파쇄", TalentFocus = 0, Ring = new[] { "ice_bolt", "ice_shatter", "frost_nova", "blizzard" },
                 Sigils = new[] { Sigil.Echo, Sigil.Execute, Sigil.Wide, Sigil.Wide }, Ultimate = "eternal_moment",
                 Priority = new[] { "ice_bolt", "ice_shatter", "frost_nova", "blizzard", "starfall_field" } },
-            new RingPreset { Name = "전격", TalentFocus = 0, Ring = new[] { "chain_lightning", "thunder_nova", "lightning_storm", "ball_lightning" },
+            new RingPreset { Name = "번개", Blurb = "번개 광역", TalentFocus = 0, Ring = new[] { "chain_lightning", "thunder_nova", "lightning_storm", "ball_lightning" },
                 Sigils = new[] { Sigil.Chain, Sigil.Wide, Sigil.Split, Sigil.Split }, Ultimate = "star_collapse",
                 Priority = new[] { "chain_lightning", "thunder_nova", "lightning_storm", "ball_lightning" } },
-            new RingPreset { Name = "붕괴 낙하", Ring = new[] { "black_hole", "meteor", "starfall_field", "nebula_burst" },
+            new RingPreset { Name = "붕괴 낙하", Blurb = "끌어당긴 뒤 운석 낙하", Ring = new[] { "black_hole", "meteor", "starfall_field", "nebula_burst" },
                 Sigils = new[] { Sigil.Wide, Sigil.DeepMark, Sigil.Feed, Sigil.Wide }, Ultimate = "star_collapse",
                 Priority = new[] { "star_bolt", "meteor", "frost_nova", "black_hole", "star_blessing", "nebula_burst" } },
-            new RingPreset { Name = "별자리", Ring = new[] { "star_bolt", "frost_nova", "constellation", "time_stop" },
+            new RingPreset { Name = "별자리", Blurb = "각인을 잇고 시간 정지", Ring = new[] { "star_bolt", "frost_nova", "constellation", "time_stop" },
                 Sigils = new[] { Sigil.DeepMark, Sigil.Wide, Sigil.Feed, Sigil.Conductor }, Ultimate = "star_collapse",
                 Priority = new[] { "star_bolt", "meteor", "frost_nova", "constellation", "time_stop", "black_hole" } },
-            new RingPreset { Name = "되감기 마법사", TalentFocus = 0, Ring = new[] { "star_blessing", "meteor", "supernova", "rewind" },
+            new RingPreset { Name = "되감기 마법사", Blurb = "재사용 대기시간을 줄여 연사", TalentFocus = 0, Ring = new[] { "star_blessing", "meteor", "supernova", "rewind" },
                 Sigils = new[] { Sigil.Haste, Sigil.Split, Sigil.Wide, Sigil.Rewind }, Ultimate = "eternal_moment",
                 Priority = new[] { "star_bolt", "meteor", "frost_nova", "star_blessing", "rewind", "nebula_burst" } },
-            new RingPreset { Name = "반사 성탄", TalentFocus = 0, Ring = new[] { "prism_star", "meteor", "supernova", "nebula_burst" },
+            new RingPreset { Name = "반사 성탄", Blurb = "튕기는 별탄과 폭발", TalentFocus = 0, Ring = new[] { "prism_star", "meteor", "supernova", "nebula_burst" },
                 Sigils = new[] { Sigil.Split, Sigil.Wide, Sigil.Wide, Sigil.DeepMark }, Ultimate = "star_collapse",
                 Priority = new[] { "star_bolt", "meteor", "frost_nova", "prism_star", "black_hole", "nebula_burst" } },
         };
@@ -730,6 +732,36 @@ namespace Lanternkeeper.Sim
             foreach (var s in For(classId))
                 if (s.Unlock <= level && s.Role != SkillRole.Ultimate && (unlocked == null || unlocked.Contains(s.Id))) list.Add(s);
             return list;
+        }
+
+        /// <summary>UX plan F5: forward resonances the set's full ring sets off, counting each of its four links (slot i
+        /// marks, slot i+1 hits, the last back to the first), glyph conversions included.</summary>
+        public static int ForwardResonances(string classId, int presetIndex)
+        {
+            var ring = BuildRing(classId, presetIndex, MaxSkillLevel, null);
+            int n = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                int j = (i + 1) % 4;
+                if (ring.Slots[i] == null || ring.Slots[j] == null) continue;
+                if (Elements.IsForward(Elements.Resolve(ElementIn(ring, i), ElementIn(ring, j)))) n++;
+            }
+            return n;
+        }
+
+        static Element ElementIn(SkillRing ring, int slot)
+        {
+            var conv = ring.ModsFor(slot).Convert;
+            return conv != Element.None ? conv : ring.Slots[slot].Elem;
+        }
+
+        /// <summary>UX plan B8/F5: the set a new character starts on — the first one, unless its order sets off no
+        /// resonance; then the first that does. (Loaded saves keep their own.)</summary>
+        public static int DefaultPreset(string classId)
+        {
+            var presets = PresetsFor(classId);
+            for (int i = 0; i < presets.Length; i++) if (ForwardResonances(classId, i) > 0) return i;
+            return 0;
         }
 
         static int Order(RingPreset p, string id)

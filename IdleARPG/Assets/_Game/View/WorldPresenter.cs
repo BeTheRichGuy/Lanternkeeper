@@ -69,7 +69,7 @@ namespace Lanternkeeper.View
         {
             if (_present == null || !GameSettings.Shake) return; // 설정: 흔들림을 끈 사람에게는 왜곡도 없다
             if (_rips.Count >= 8) _rips.RemoveAt(0);
-            _rips.Add(new Rip { C = new Vector2(world.x, world.y), R1 = 0.707f * radiusCells * 1.15f, Life = seconds, Strength = strength * 5f / IsoProjection.PPU });
+            _rips.Add(new Rip { C = new Vector2(world.x, world.y), R1 = 0.707f * radiusCells * 1.15f, Life = seconds, Strength = strength * GameSettings.ShakeScale * 5f / IsoProjection.PPU }); // 흔들림 세기
         }
 
         static readonly int IdImpact = Shader.PropertyToID("_Impact");
@@ -79,6 +79,7 @@ namespace Lanternkeeper.View
         /// 0.18 s — the picture only, so the world texture is never reallocated.</summary>
         public void Kick(float amount)
         {
+            amount *= GameSettings.ShakeScale; // 설정: 흔들림 세기 (끄기 = 0)
             if (!GameSettings.Shake || amount <= _kick * (1f - _kickT / _kickLen)) return;
             _kick = amount; _kickT = 0f;
         }
@@ -88,8 +89,10 @@ namespace Lanternkeeper.View
         /// <summary>임팩트 프레임: the picture goes two-tone for <paramref name="seconds"/> (an ultimate, a boss's fall).</summary>
         public void Impact(Color color, float seconds)
         {
-            if (_present == null || !GameSettings.Shake) return; // 설정: 흔들림을 끈 사람에게는 이것도 없다
-            _impactCol = color; _impactLen = _impactLeft = seconds;
+            if (_present == null) return;
+            // P2-35: the two-tone frame is a full-screen flash (XAG 118), so 번쩍임 줄이기 drops it; its zoom punch is
+            // motion and follows 흔들림 (Kick checks it). Both used to hang on the shake switch.
+            if (!GameSettings.CalmFlash) { _impactCol = color; _impactLen = _impactLeft = seconds; }
             Kick(0.03f);
         }
 

@@ -78,8 +78,8 @@ namespace Lanternkeeper.Sim
             switch (room.Event)
             {
                 case EventKind.Shrine: options = new[] { "피해 +25%", "이동 속도 +25%", "초당 생명력 회복 +1%" }; break;
-                case EventKind.CursedChest: options = new[] { "연다 (정예 무리 → 희귀 이상 2개)", "지나친다" }; break;
-                case EventKind.Merchant: options = new[] { $"잿 파편 {MerchantPrice}개로 희귀 장비 1개", "지나친다" }; break;
+                case EventKind.CursedChest: options = new[] { "열기 (정예 무리 → 희귀 이상 2개)", "지나치기" }; break;
+                case EventKind.Merchant: options = new[] { $"잿 파편 {MerchantPrice}개로 희귀 장비 1개 구매", "지나치기" }; break;
                 default: options = null; break;
             }
             Events.Add(new SimEvent { Type = SimEventType.EventOffered, TargetId = room.Id, Pos = ChestPos(Floor, room), Value = (int)room.Event });

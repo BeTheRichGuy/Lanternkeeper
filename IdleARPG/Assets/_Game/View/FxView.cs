@@ -7,13 +7,22 @@ namespace Lanternkeeper.View
     /// <summary>
     /// Pooled effects (craft floor: short-lived, palette-coloured, never Instantiate per event):
     /// blast rings, pixel sparks, ash on death, footstep dust, embers drifting in the lantern light,
-    /// a level-up banner, and short labels. Same resonance in one tick collapses to one label, e.g. "과부하 ×8" (GDD §17.1).
+    /// a level-up ring and sparks (its words are in the top banner, LootBanner), and short labels. Same resonance in one tick collapses to one label, e.g. "과부하 ×8" (GDD §17.1).
     /// </summary>
     public sealed class FxView
     {
         sealed class Ring { public LineRenderer Lr; public Vec2 Pos; public float T, Life, R0, R1; public Color Color; }
         sealed class Particle { public SpriteRenderer Sr; public Vector3 P, V; public float T, Life, Size, Gravity; public Color Color; }
-        sealed class Label { public TextMesh Text; public MeshRenderer Mr; public Vec2 Pos; public float T, Life, Rise, Pop, Stack; public Color Color; public string Key; public int Count; }
+        sealed class Label { public TextMesh Text; public MeshRenderer Mr; public Vec2 Pos; public float T, Life, Rise, Pop, Stack; public Color Color; public string Key; public int Count, Follow; public Vector3 Head; public bool HasHead, Shimmer; }
+
+        /// <summary>A unit's head in world space (its affix line or sprite top), null when it is not drawn: a cast name rides on it.</summary>
+        public System.Func<int, Vector3?> HeadOf;
+
+        /// <summary>E3 casts already named (caster id and skill), so a repeat is not named again.</summary>
+        readonly HashSet<long> _namedCasts = new HashSet<long>();
+
+        static bool IsRepeatCast(string id) =>
+            id != null && (id.StartsWith("mob_") || id.StartsWith("nemesis_") || id.StartsWith("nm_") || id == "boss_barrage" || id == "boss_nova");
 
         const int FxOrder = 31000, LabelOrder = 32000;
         const float PixelSize = 1f / 64f;
@@ -178,23 +187,48 @@ namespace Lanternkeeper.View
                     _tickRes.TryGetValue(ev.Res, out var acc);
                     _tickRes[ev.Res] = (acc.n + 1, acc.sum + ev.Pos);
                     break;
-                case SimEventType.Unlocked:
-                    AddLabel(ev.Pos, ev.SkillId, new Color(0.7f, 0.95f, 0.8f), life: 2.6f, rise: 0.22f, pop: 0.35f, big: true);
-                    break;
+                // 해금 lines, LEVEL and 대공명 are read once: they show in the fixed slot at the top (LootBanner, critique 10
+                // P0-1) instead of over the hero, where they ran under the minimap, off the top edge or over the augment card.
                 case SimEventType.Drop when ev.Item != null && ev.Item.GreaterCount > 0:
                     // ★ 대옵션: gold star-dust bursts where it lands, one ring per star.
                     Burst(ev.Pos, 24 + 8 * ev.Item.GreaterCount, new Color(1f, 0.85f, 0.4f), 1.8f, 1.2f, 0.4f, -0.5f);
                     for (int i = 0; i < ev.Item.GreaterCount; i++) SpawnRing(ev.Pos, 0.1f, 1.2f + 0.5f * i, 0.6f + 0.15f * i, new Color(1f, 0.85f, 0.4f, 0.8f));
                     break;
                 case SimEventType.RuneDrop:
-                    AddLabel(ev.Pos, "룬 · " + Runes.Name((Rune)(int)ev.Value), new Color(0.75f, 0.85f, 1f), life: 1.4f, rise: 0.4f, pop: 0.2f, big: false);
+                {
+                    // Critique 11: in its grade's colour (일반·고급·희귀·전설, as on the socket rings); a 전설 rune shimmers.
+                    var rune = (Rune)(int)ev.Value;
+                    int grade = Runes.Grade(rune);
+                    var l = AddLabel(ev.Pos, $"룬 · {Runes.Name(rune)}", ItemStyle.RuneGradeColor(grade), life: grade >= 4 ? 2.2f : 1.4f, rise: 0.4f, pop: 0.2f, big: grade >= 4);
+                    l.Shimmer = grade >= 4;
                     break;
+                }
                 case SimEventType.Runeword:
-                    AddLabel(ev.Pos, "룬어 · " + ev.SkillId, new Color(1f, 0.85f, 0.5f), life: 2.4f, rise: 0.3f, pop: 0.4f, big: true);
+                    AddLabel(ev.Pos, $"룬어 · {ev.SkillId}", new Color(1f, 0.85f, 0.5f), life: 2.4f, rise: 0.3f, pop: 0.4f, big: true);
                     break;
                 case SimEventType.Telegraph:
                     // One grammar for every danger (d4 §6.2): the act's accent, a bright rim, a filling disc, one flash.
                     // 11-23: VfxDirector draws the danger zone in pixels now (PixelFx Warn); the sprite rings stay unused.
+                    break;
+                case SimEventType.BossCast when IsRepeatCast(ev.SkillId):
+                {
+                    // E3 (capture 11-25): an elite's signature, a boss's barrage and wave, a nemesis's moves and the omens'
+                    // casts (벽 세우기, 소환사) are named once
+                    // per caster, small and above its head; repeats are told by the floor drawing alone. Every cast named big
+                    // at the caster's feet piled five names into a tower over the fight and the boss bar.
+                    if (_namedCasts.Count > 512) _namedCasts.Clear();
+                    if (!_namedCasts.Add(((long)ev.SourceId << 8) ^ ev.SkillId.GetHashCode())) break;
+                    var l = AddLabel(ev.Pos, ev.Text ?? "", ev.SkillId == "mob_enrage" ? new Color(1f, 0.45f, 0.4f) : new Color(1f, 0.82f, 0.6f),
+                        life: 1.6f, rise: 0f, pop: 0.25f, big: false);
+                    // Critique 11 4: over the caster's own head (its affix line), following it through a charge — left at the
+                    // cast spot 270 px up, 돌진 and 격노 read as nobody's.
+                    l.Follow = ev.SourceId;
+                    l.Stack = 0f;
+                    break;
+                }
+                // Critique 11 P0-4: a boss's phase and rage are the top slot's line under its bar (GameBootstrap), not world words.
+                case SimEventType.BossCast when ev.SkillId == "boss_phase" || ev.SkillId == "boss_enrage":
+                    Burst(ev.Pos, 40, new Color(0.85f, 0.55f, 1f), 2.2f, 1.3f, 0.4f, -0.8f);
                     break;
                 case SimEventType.BossCast:
                     AddLabel(ev.Pos, !string.IsNullOrEmpty(ev.Text) ? ev.Text : ev.SkillId == "abbot_prayer" ? "익사의 기도" : ev.SkillId == "queen_children" ? "아이들아" : ev.SkillId == "giant_star" ? "새 별을 벼려라" : ev.SkillId == "apostle_halo" ? "재의 후광" : "죽은 자여, 일어나라",
@@ -203,8 +237,8 @@ namespace Lanternkeeper.View
                     Burst(ev.Pos, 40, ev.SkillId == "abbot_prayer" ? new Color(0.5f, 0.85f, 1f) : new Color(0.6f, 0.9f, 0.55f), 2.2f, 1.3f, 0.4f, -0.8f);
                     break;
                 case SimEventType.Rebirth:
-                    AddLabel(ev.Pos, "환생 · 잔불 " + (int)ev.Value, new Color(1f, 0.7f, 0.35f), life: 3.2f, rise: 0.25f, pop: 0.5f, big: true);
-                    AddLabel(ev.Pos, RebirthLine(ev.Depth), new Color(0.85f, 0.8f, 0.72f), life: 4.5f, rise: 0.15f, pop: 0f, big: false);
+                    // Critique 15: the golden screen wash (GameBootstrap → ScreenFade.Rebirth) now carries both lines; the
+                    // two labels over the hero sat faintly under it.
                     SpawnRing(ev.Pos, 0.2f, 5f, 1.2f, new Color(1f, 0.7f, 0.35f));
                     Burst(ev.Pos, 80, EmberC, 3.5f, 1.8f, 0.5f, -1.2f);
                     break;
@@ -215,25 +249,15 @@ namespace Lanternkeeper.View
                     SpawnRing(ev.Pos, 0.2f, 3.2f, 0.7f, new Color(1f, 0.82f, 0.45f));
                     Burst(ev.Pos, 48, new Color(1f, 0.75f, 0.35f), 3f, 1.4f, 0.6f, 1.6f);
                     break;
-                case SimEventType.GrandResonance:
-                    AddCountedLabel("grand", ev.Pos, "대공명 · " + ResonanceName(Elements.Forward(ev.Elem)), ElementColor(Elements.Next(ev.Elem)), life: 1.8f, rise: 0.3f, pop: 0.4f);
-                    break;
                 case SimEventType.WickLevelUp:
-                    AddLabel(ev.Pos, "심지 " + (int)ev.Value, new Color(1f, 0.9f, 0.6f), life: 2.2f, rise: 0.3f, pop: 0.4f, big: true);
+                    AddLabel(ev.Pos, $"심지 {(int)ev.Value}", new Color(1f, 0.9f, 0.6f), life: 2.2f, rise: 0.3f, pop: 0.4f, big: true);
                     break;
-                case SimEventType.SkillLevelUp when (int)ev.Value >= 2:
-                    // 숙련: every CopyEvery levels the skill also gains a copy — say so.
-                    AddLabel(ev.Pos, (ev.Text ?? "") + " 숙련 " + (int)ev.Value + ((int)ev.Value % SkillBook.CopyEvery == 0 ? " · 분신 +1" : ""),
-                        (int)ev.Value % SkillBook.CopyEvery == 0 ? new Color(1f, 0.85f, 0.45f) : new Color(0.75f, 0.9f, 1f), life: 1.6f, rise: 0.35f, pop: 0.25f, big: (int)ev.Value % SkillBook.CopyEvery == 0);
-                    break;
+                // 숙련 (a skill's and a resonance's) is told in the notice list on the left (ToastView): over the hero it ran
+                // into the zone line, the damage numbers and 연쇄 (critique 11 2.24, 2.N12).
                 case SimEventType.Evolved:
-                    AddLabel(ev.Pos, "진화 · " + (SkillBook.Get(ev.SkillId)?.Name ?? ev.SkillId), new Color(1f, 0.78f, 0.35f), life: 2.6f, rise: 0.25f, pop: 0.45f, big: true);
-                    break;
-                case SimEventType.Mastery:
-                    AddLabel(ev.Pos, $"{ResonanceName(ev.Res)} 숙련 {((int)ev.Value == 3 ? "III" : (int)ev.Value == 2 ? "II" : "I")}", new Color(0.8f, 0.85f, 1f), life: 2.2f, rise: 0.3f, pop: 0.3f, big: true);
+                    AddLabel(ev.Pos, $"진화 · {(SkillBook.Get(ev.SkillId)?.Name ?? ev.SkillId)}", new Color(1f, 0.78f, 0.35f), life: 2.6f, rise: 0.25f, pop: 0.45f, big: true);
                     break;
                 case SimEventType.LevelUp:
-                    AddLabel(ev.Pos, "LEVEL " + (int)ev.Value, new Color(1f, 0.85f, 0.4f), life: 1.6f, rise: 0.25f, pop: 0.35f, big: true);
                     SpawnRing(ev.Pos, 0.1f, 2.2f, 0.5f, new Color(1f, 0.8f, 0.4f));
                     Burst(ev.Pos, 36, new Color(1f, 0.78f, 0.35f), 2.4f, 1.1f, 0.5f, 1.4f);
                     break;
@@ -349,7 +373,7 @@ namespace Lanternkeeper.View
                 _massCooldown = 2.5f;
                 MassKill = true;
                 System.Array.Clear(_deathWindow, 0, _deathWindow.Length);
-                AddLabel(_hero, (recent >= 30 ? "대학살" : "학살") + " ×" + recent, recent >= 30 ? new Color(1f, 0.9f, 0.55f) : new Color(1f, 0.72f, 0.4f),
+                AddLabel(_hero, recent >= 30 ? $"대학살 ×{recent}" : $"학살 ×{recent}", recent >= 30 ? new Color(1f, 0.9f, 0.55f) : new Color(1f, 0.72f, 0.4f),
                     life: 1.8f, rise: 0.35f, pop: 0.5f, big: true);
             }
             foreach (var kv in _tickRes)
@@ -364,7 +388,7 @@ namespace Lanternkeeper.View
                 if (live != null)
                 {
                     live.Count += n;
-                    live.Text.text = $"{name} ×{live.Count}";
+                    live.Text.text = Loc.T($"{name} ×{live.Count}");
                     live.Life = Mathf.Max(live.Life, live.T + 0.6f);
                     continue;
                 }
@@ -383,7 +407,7 @@ namespace Lanternkeeper.View
                     if (_tickChainMax > chain.Count)
                     {
                         chain.Count = _tickChainMax;
-                        chain.Text.text = _tickChainMax >= 5 ? $"연쇄 ×{_tickChainMax}!" : $"연쇄 {_tickChainMax}";
+                        chain.Text.text = Loc.T(_tickChainMax >= 5 ? $"연쇄 ×{_tickChainMax}!" : $"연쇄 {_tickChainMax}");
                         chain.Color = _tickChainMax >= 8 ? new Color(1f, 0.95f, 0.6f) : _tickChainMax >= 5 ? new Color(1f, 0.75f, 0.3f) : new Color(1f, 0.6f, 0.3f);
                     }
                     chain.Life = Mathf.Max(chain.Life, chain.T + 0.5f);
@@ -470,24 +494,17 @@ namespace Lanternkeeper.View
         }
 
         /// <summary>
-        /// A label that repeats fast late in the run (대공명 every few seconds): while one with this key is still up it
-        /// counts up (×N) and restarts instead of stacking a new line on top.
+        /// The world-text layer (critique 10 P0-2): every word and number drawn in the world (these labels, damage numbers,
+        /// elite name plates, drop names) sits on it, so the camera can leave the whole layer out while a modal card is up.
+        /// Layer 30 has no name and no other use.
         /// </summary>
-        void AddCountedLabel(string key, Vec2 pos, string text, Color color, float life, float rise, float pop)
-        {
-            var live = _labels.Find(x => x.Key == key && x.T < x.Life);
-            if (live != null)
-            {
-                live.Count++;
-                live.Text.text = text + "  ×" + live.Count;
-                live.Color = color;
-                live.Pos = pos; // follows the hero, who walked on since the last one
-                live.Life = Mathf.Max(live.Life, live.T + life); // stays up longer; no pop, no drop
-                return;
-            }
-            var l = AddLabel(pos, text, color, life, rise, pop, big: true);
-            l.Key = key; l.Count = 1;
-        }
+        public const int TextLayer = 30;
+
+        /// <summary>
+        /// The world boxes of the words up now (cast names, 연쇄, resonance counts). 11-25 (nightmare 25 capture): damage numbers
+        /// printed through a boss's cast name; DamageNumbers keeps its numbers off these boxes.
+        /// </summary>
+        public static readonly List<Bounds> LabelBounds = new List<Bounds>();
 
         Label AddLabel(Vec2 pos, string text, Color color, float life, float rise, float pop, bool big)
         {
@@ -505,7 +522,7 @@ namespace Lanternkeeper.View
             var l = _labels.Find(x => x.T >= x.Life);
             if (l == null)
             {
-                var go = new GameObject("label");
+                var go = new GameObject("label") { layer = TextLayer };
                 go.transform.SetParent(_root, false);
                 var tm = go.AddComponent<TextMesh>();
                 tm.font = _font;
@@ -517,19 +534,46 @@ namespace Lanternkeeper.View
                 l = new Label { Text = tm, Mr = mr };
                 _labels.Add(l);
             }
-            l.Text.text = text;
+            l.Text.text = Loc.T(text);
             l.Text.characterSize = big ? 0.08f : 0.055f;
             l.Color = color;
-            l.Pos = pos; l.T = 0f; l.Life = life; l.Rise = rise; l.Pop = pop; l.Key = null; l.Count = 0;
+            l.Pos = pos; l.T = 0f; l.Life = life; l.Rise = rise; l.Pop = pop; l.Key = null; l.Count = 0; l.Follow = 0; l.HasHead = false; l.Shimmer = false;
             // Stack labels that spawn close together so they never print over each other.
             // Each one below takes its own line height (a big line is ~0.4 tall: a fixed 0.28 let them overlap).
             float stack = 0f;
             foreach (var other in _labels)
                 if (other != l && other.T < 0.6f && other.T < other.Life && Vec2.DistSq(other.Pos, pos) < 4f)
                     stack += other.Text.characterSize >= 0.08f ? 0.44f : 0.32f;
-            l.Stack = stack;
+            l.Stack = stack + ClearOfNumbers(pos, text, l.Text.characterSize, stack);
             l.Mr.enabled = true;
             return l;
+        }
+
+        /// <summary>
+        /// Critique 11 (`연쇄 2` on `22`·`27`, `연쇄 2` and `237`×3 in one slab): a word is born where the blows landed, after
+        /// their numbers. It starts above the numbers on screen there; a number that later rises into it goes faint
+        /// (DamageNumbers). Its box is estimated from the text (TextMesh: height = fontSize × characterSize × 0.1, a Hangul
+        /// glyph about as wide as tall), as the mesh has not been built yet. Returns how far to lift it.
+        /// </summary>
+        float ClearOfNumbers(Vec2 pos, string text, float charSize, float stack)
+        {
+            if (DamageNumbers.NumberBounds.Count == 0) return 0f;
+            var scale = _root.lossyScale;
+            float h = 48f * charSize * 0.1f, half = h * 0.5f * Mathf.Abs(scale.y), halfW = text.Length * h * 0.45f * Mathf.Abs(scale.x);
+            var c = _root.TransformPoint(IsoProjection.ToWorld(pos) + new Vector3(0f, 1.1f + stack, 0f));
+            float y0 = c.y;
+            for (int tries = 0; tries < 6; tries++)
+            {
+                bool hit = false;
+                foreach (var nb in DamageNumbers.NumberBounds)
+                {
+                    if (Mathf.Abs(nb.center.x - c.x) >= nb.extents.x + halfW || Mathf.Abs(nb.center.y - c.y) >= nb.extents.y + half) continue;
+                    c.y = nb.max.y + half + 0.04f;
+                    hit = true;
+                }
+                if (!hit) break;
+            }
+            return (c.y - y0) / Mathf.Max(1e-4f, Mathf.Abs(scale.y));
         }
 
         // ---------- per frame ----------
@@ -630,6 +674,8 @@ namespace Lanternkeeper.View
                 p.Sr.color = c;
             }
 
+            var cam = Camera.main;
+            LabelBounds.Clear();
             foreach (var l in _labels)
             {
                 if (l.T >= l.Life) continue;
@@ -640,9 +686,73 @@ namespace Lanternkeeper.View
                 float popScale = l.Pop > 0f ? OutBack(e) : 1f;
                 l.Text.transform.localPosition = p + new Vector3(0f, 1.1f + l.Stack + Mathf.Min(l.T, 0.6f) * l.Rise, 0f);
                 l.Text.transform.localScale = Vector3.one * Mathf.Max(0.01f, popScale);
-                var c = l.Color; c.a = 1f - Mathf.Clamp01((l.T - (l.Life - 0.4f)) / 0.4f);
+                if (l.Follow != 0 && HeadOf != null)
+                {
+                    var head = HeadOf(l.Follow);
+                    if (head.HasValue) { l.Head = head.Value; l.HasHead = true; }
+                    // Just over the head (about 12 px of gap at 1080p); where the caster has gone, where it was last.
+                    if (l.HasHead) l.Text.transform.position = new Vector3(l.Head.x, l.Head.y + 0.22f, l.Text.transform.position.z);
+                }
+                // 11-25 (nightmare 25 capture): a boss's phase line over a boss near the top sat on its own bar; words stay
+                // under the highest place a number may show (DamageNumbers.Top, lowered under the boss bar).
+                bool atTop = false;
+                if (cam != null)
+                {
+                    var wp = l.Text.transform.position;
+                    var vp = cam.WorldToViewportPoint(wp);
+                    if (vp.y > DamageNumbers.Top - 0.02f)
+                    {
+                        l.Text.transform.position = new Vector3(wp.x, cam.ViewportToWorldPoint(new Vector3(vp.x, DamageNumbers.Top - 0.02f, vp.z)).y, wp.z);
+                        atTop = true;
+                    }
+                }
+                // …and never on another word: the phase line and a cast name from the same boss printed into one slab.
+                // The box is the word's mesh where it stands now; it steps up past what is already placed (down
+                // when held under the top band).
+                if (l.Mr.enabled)
+                {
+                    // Renderer.bounds already follows the transform set above (11-26 probe: adding the frame's move again put
+                    // the box a step away from the word, so a word pushed past a drop name bounced up and down every frame).
+                    var box = l.Mr.bounds;
+                    var start = l.Text.transform.position;
+                    var startBox = box;
+                    bool clear = Unstack(ref box, !atTop);
+                    // Stepping up ran it past the top band (11-25: 학살 and 과부하 rose onto the HUD's top line): step down instead.
+                    if (cam != null && !atTop && cam.WorldToViewportPoint(box.center).y > DamageNumbers.Top - 0.02f)
+                    {
+                        box = startBox;
+                        clear = Unstack(ref box, false);
+                    }
+                    l.Text.transform.position = start + (box.center - startBox.center);
+                    if (!clear) { l.Text.color = Color.clear; continue; } // no room left near it: this word waits a frame
+                    LabelBounds.Add(box); // a number keeps off it too (DamageNumbers)
+                }
+                var c = l.Color;
+                // A light band runs over a 전설 rune's line: orange to pale gold and back, stepped like the rest of the pixel art.
+                if (l.Shimmer) c = Color.Lerp(c, new Color(1f, 0.95f, 0.75f), Mathf.Round((0.5f + 0.5f * Mathf.Sin(l.T * 9f)) * 4f) / 4f * 0.7f);
+                c.a = 1f - Mathf.Clamp01((l.T - (l.Life - 0.4f)) / 0.4f);
                 l.Text.color = c;
             }
+        }
+
+        /// <summary>Steps a word's box up (or down) past the words already placed this frame; false if it found no clear place.</summary>
+        static bool Unstack(ref Bounds box, bool up)
+        {
+            for (int tries = 0; tries < 6; tries++)
+            {
+                bool hit = false;
+                // the words already placed, and (11-26) the drop names on the floor: a rune's 룬 · 천둥 lands on the same spot
+                for (int list = 0; list < 2 && !hit; list++)
+                    foreach (var other in list == 0 ? LabelBounds : DropView.NameBounds)
+                    {
+                        if (Mathf.Abs(other.center.x - box.center.x) >= other.extents.x + box.extents.x || Mathf.Abs(other.center.y - box.center.y) >= other.extents.y + box.extents.y) continue;
+                        box.center += new Vector3(0f, up ? other.max.y - box.min.y + 0.04f : -(box.max.y - other.min.y + 0.04f), 0f);
+                        hit = true;
+                        break;
+                    }
+                if (!hit) return true;
+            }
+            return false;
         }
 
         static float OutBack(float t)

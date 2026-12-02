@@ -16,20 +16,23 @@ namespace Lanternkeeper.View
         readonly Text _title, _foot;
         readonly Button[] _buttons = new Button[3];
         readonly Text[] _labels = new Text[3];
-        readonly Image _barFill, _edge;
+        readonly Image _barFill;
         SimWorld _world;
         SimWorld.OfferedEvent _shown;
         int _secsShown = -1;
+
+        /// <summary>True while the box is on the screen (the hunt board steps aside, like for the augment cards).</summary>
+        public bool Showing => _box.gameObject.activeSelf;
 
         public EventPrompt(UiKit ui)
         {
             _box = UiKit.Rect(ui.Root, "Event Prompt", 0f, 0f, W, 60f);
             _box.anchorMin = _box.anchorMax = new Vector2(1f, 0.5f);
             _box.pivot = new Vector2(1f, 0.5f);
-            _box.anchoredPosition = new Vector2(-16f, 40f);
+            _box.anchoredPosition = new Vector2(-80f, 40f); // clear of the right-hand menu icon column (~64 px wide)
             var back = _box.gameObject.AddComponent<Image>();
             back.color = new Color(0.04f, 0.03f, 0.03f, 0.94f);
-            _edge = UiKit.Fill(_box, "edge", 0f, 0f, 3f, 60f, new Color(1f, 0.8f, 0.4f, 0.9f));
+            NoticeFrame.Dress(_box, new Color(1f, 0.8f, 0.4f, 0.9f)); // 12-02: a pixel frame, not a left stripe (it stretches with the box)
             _title = UiKit.Label(_box, "", 14f, 8f, W - 24f, 18f, 14, TextAnchor.UpperLeft, UiKit.Gold, title: true);
             for (int i = 0; i < 3; i++)
             {
@@ -66,7 +69,7 @@ namespace Lanternkeeper.View
             if (p != _shown) Layout(p);
             _shown = p;
             _secsShown = secs;
-            _foot.text = "누르거나 1·2·3 · " + secs + "초 뒤 기본값";
+            _foot.text = $"누르거나 1·2·3 · {secs}초 뒤 기본 선택";
         }
 
         void Layout(SimWorld.OfferedEvent p)
@@ -79,7 +82,7 @@ namespace Lanternkeeper.View
                 _buttons[i].gameObject.SetActive(on);
                 if (!on) continue;
                 bool def = i == p.Default;
-                _labels[i].text = "  [" + (i + 1) + "] " + p.Options[i] + (def ? "  <color=#8a8178>기본</color>" : "");
+                _labels[i].text = def ? $"  [{i + 1}] {p.Options[i]}  <color=#8a8178>기본</color>" : $"  [{i + 1}] {p.Options[i]}";
                 _labels[i].color = def ? UiKit.Gold : UiKit.Ink;
             }
             float barY = 32f + n * Row + 4f;
@@ -87,7 +90,6 @@ namespace Lanternkeeper.View
             ((RectTransform)_barFill.transform.parent.Find("bar back")).anchoredPosition = new Vector2(12f, -barY);
             _foot.rectTransform.anchoredPosition = new Vector2(12f, -(barY + 8f));
             _box.sizeDelta = new Vector2(W, barY + 28f);
-            _edge.rectTransform.sizeDelta = new Vector2(3f, barY + 28f);
         }
     }
 }

@@ -34,7 +34,7 @@ namespace Lanternkeeper.View
         }
 
         /// <summary>The Editor uses its own folder so fast-forwarded play sessions never touch the player build's save.</summary>
-        public static string DefaultDir => Path.Combine(Application.persistentDataPath, Application.isEditor ? "saves-editor" : "saves");
+        public static string DefaultDir => Path.Combine(SaveMigration.Root, Application.isEditor ? "saves-editor" : "saves");
 
         public enum LoadResult { NoSave, Loaded, AllUnreadable }
 

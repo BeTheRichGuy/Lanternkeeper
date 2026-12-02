@@ -36,7 +36,14 @@ namespace Lanternkeeper.Sim
         /// <summary>Seconds a <see cref="AugKind.CritOnUse"/> card's crit damage lasts after its skill.</summary>
         public const double CritOnUseSeconds = 3.0;
 
-        public static int SlotsAt(int level) => level >= 40 ? 3 : level >= 20 ? 2 : 1;
+        /// <summary>
+        /// critique 10 P0-3: the first card waited for no one at 0 s — a Lv 1 hero with one skill was asked to make a lasting
+        /// pick among cards for skills it did not have. The first slot opens at 통합 레벨 3 (two ring slots, three skills;
+        /// a quiet level with no unlocks of its own); after a rebirth the ember levels open it at once, as before.
+        /// </summary>
+        public const int FirstSlotLevel = 3;
+
+        public static int SlotsAt(int level, int integratedLevel) => level >= 40 ? 3 : level >= 20 ? 2 : integratedLevel >= FirstSlotLevel ? 1 : 0;
 
         static readonly Dictionary<string, List<AugmentDef>> ByClass = new Dictionary<string, List<AugmentDef>>();
         static readonly Dictionary<string, AugmentDef> ById = new Dictionary<string, AugmentDef>();
@@ -56,7 +63,7 @@ namespace Lanternkeeper.Sim
         }
 
         public static string ElementName(Element e) =>
-            e == Element.Ember ? "잿불" : e == Element.Frost ? "서리" : e == Element.Shock ? "전격" : e == Element.Rot ? "역병" : e == Element.Void ? "공허" : "물리";
+            e == Element.Ember ? "화염" : e == Element.Frost ? "냉기" : e == Element.Shock ? "번개" : e == Element.Rot ? "독" : e == Element.Void ? "암흑" : "물리";
 
         public static string TierName(AugTier t) => t == AugTier.Prism ? "프리즘" : t == AugTier.Gold ? "금" : "은";
 
@@ -91,8 +98,8 @@ namespace Lanternkeeper.Sim
                 {
                     elemDone.Add(elem);
                     string en = ElementName(elem);
-                    Add(new AugmentDef { Name = en + " 각인", Text = en + " 피해 +30%", Tier = AugTier.Silver, Kind = AugKind.Element, Branch = b, Elem = elem, Value = 0.30f });
-                    Add(new AugmentDef { Name = en + "의 군주", Text = en + " 피해 +55%", Tier = AugTier.Gold, Kind = AugKind.Element, Branch = b, Elem = elem, Value = 0.55f });
+                    Add(new AugmentDef { Name = $"{en} 각인", Text = $"{en} 피해 +30%", Tier = AugTier.Silver, Kind = AugKind.Element, Branch = b, Elem = elem, Value = 0.30f });
+                    Add(new AugmentDef { Name = $"{en}의 군주", Text = $"{en} 피해 +55%", Tier = AugTier.Gold, Kind = AugKind.Element, Branch = b, Elem = elem, Value = 0.55f });
                 }
                 int main = Math.Min(3, skills.Count);
                 for (int i = 0; i < main; i++)
@@ -100,14 +107,14 @@ namespace Lanternkeeper.Sim
                     var s = SkillBook.Get(skills[i]);
                     if (s == null || !Damaging(s)) continue;
                     string sn = s.Name;
-                    Add(new AugmentDef { Name = sn + " 숙달", Text = sn + " 피해 +40%", Tier = AugTier.Silver, Kind = AugKind.SkillPower, Branch = b, SkillId = s.Id, Value = 0.40f });
-                    Add(new AugmentDef { Name = sn + " 급소", Text = sn + " 사용 후 3초간 치명타 피해 +60%", Tier = AugTier.Gold, Kind = AugKind.CritOnUse, Branch = b, SkillId = s.Id, Value = 0.60f });
+                    Add(new AugmentDef { Name = $"{sn} 숙달", Text = $"{sn} 피해 +40%", Tier = AugTier.Silver, Kind = AugKind.SkillPower, Branch = b, SkillId = s.Id, Value = 0.40f });
+                    Add(new AugmentDef { Name = $"{sn} 급소", Text = $"{sn} 사용 후 3초간 치명타 피해 +60%", Tier = AugTier.Gold, Kind = AugKind.CritOnUse, Branch = b, SkillId = s.Id, Value = 0.60f });
                     // Sets off the next damaging skill down the same branch.
                     for (int k = 1; k < skills.Count; k++)
                     {
                         var t = SkillBook.Get(skills[(i + k) % skills.Count]);
                         if (t == null || t.Id == s.Id || !Damaging(t)) continue;
-                        Add(new AugmentDef { Name = sn + " → " + t.Name, Text = sn + " 사용 시 25% 확률로 " + t.Name + " 발동", Tier = AugTier.Prism, Kind = AugKind.Proc, Branch = b, SkillId = s.Id, ProcSkillId = t.Id, Value = 0.25f });
+                        Add(new AugmentDef { Name = $"{sn} → {t.Name}", Text = $"{sn} 사용 시 25% 확률로 {t.Name} 발동", Tier = AugTier.Prism, Kind = AugKind.Proc, Branch = b, SkillId = s.Id, ProcSkillId = t.Id, Value = 0.25f });
                         break;
                     }
                 }
@@ -153,6 +160,18 @@ namespace Lanternkeeper.Sim
 
         // ---------- dealing ----------
 
+        /// <summary>
+        /// critique 10 P0-3: only cards the hero can use now are dealt (Hades, Vampire Survivors): a skill card for a skill
+        /// its level has opened, an element card for an element one of those skills carries; the general cards always.
+        /// </summary>
+        public static bool Usable(Hero h, AugmentDef a)
+        {
+            if (a.SkillId == null && a.Kind != AugKind.Element) return true;
+            foreach (var s in SkillBook.Available(h.ClassId, h.IntegratedLevel))
+                if (a.SkillId != null ? s.Id == a.SkillId : s.Elem == a.Elem) return true;
+            return false;
+        }
+
         static int Weight(AugTier t) => t == AugTier.Prism ? 1 : t == AugTier.Gold ? 3 : 6;
 
         /// <summary>
@@ -163,7 +182,7 @@ namespace Lanternkeeper.Sim
         {
             var rng = new SimRng(unchecked((ulong)seed * 0x9E3779B97F4A7C15UL ^ ((ulong)h.Rebirths * 7919UL + (ulong)deal * 104729UL + 1UL)));
             var pool = new List<AugmentDef>();
-            foreach (var a in For(h.ClassId)) if (!h.Augments.Contains(a.Id)) pool.Add(a);
+            foreach (var a in For(h.ClassId)) if (!h.Augments.Contains(a.Id) && Usable(h, a)) pool.Add(a);
             var picked = new List<AugmentDef>();
             for (int k = 0; k < 3 && pool.Count > 0; k++)
             {

@@ -35,11 +35,24 @@ namespace Lanternkeeper.View
         public static int NextSet => PlayerPrefs.GetInt(PrefKey, DefaultSet);
         public static void CycleNext() => PlayerPrefs.SetInt(PrefKey, (NextSet + 1) % SetNames.Length);
 
-        static bool Pixel => Set == 2;
+        static bool Pixel => Set == 2 || Loc.NeedsWideFont;
 
-        public static Font Body => _body ??= Load(Set == 0 ? "Fonts/NanumMyeongjo-Regular" : Set == 1 ? "Fonts/GowunDodum-Regular" : "Fonts/Galmuri11");
-        public static Font Bold => _bold ??= Load(Set == 0 ? "Fonts/NanumMyeongjo-Bold" : Set == 1 ? "Fonts/GowunBatang-Bold" : "Fonts/Galmuri11-Bold");
-        public static Font Title => _title ??= Load(Pixel ? "Fonts/Galmuri14" : "Fonts/GowunBatang-Bold");
+        // 12-01 다국어: the smooth Korean fonts stop at Latin-1, and Galmuri14 and Galmuri11-Bold have no Cyrillic; Galmuri11 has
+        // Latin Extended-A, Cyrillic, kana and kanji (docs/research/1201_localization.md §2), so those languages draw with it.
+        static bool Wide => Loc.NeedsWideFont;
+        // 12-02 (희승: "중국어 픽셀 폰트도 내려 받으시고"): Galmuri11 lacks much of hanzi, which fell back to Windows' smooth
+        // font in the middle of pixel lines. Chinese and Japanese draw with Fusion Pixel 12px (OFL, the same family's
+        // hanzi/kana per region), the rest of the wide languages keep Galmuri11.
+        static string WideFont => Loc.Lang switch
+        {
+            "zh-Hans" => "Fonts/FusionPixel12-zh_hans",
+            "zh-Hant" => "Fonts/FusionPixel12-zh_hant",
+            "ja" => "Fonts/FusionPixel12-ja",
+            _ => "Fonts/Galmuri11",
+        };
+        public static Font Body => _body ??= Load(Wide ? WideFont : Set == 0 ? "Fonts/NanumMyeongjo-Regular" : Set == 1 ? "Fonts/GowunDodum-Regular" : "Fonts/Galmuri11");
+        public static Font Bold => _bold ??= Load(Wide ? WideFont : Set == 0 ? "Fonts/NanumMyeongjo-Bold" : Set == 1 ? "Fonts/GowunBatang-Bold" : "Fonts/Galmuri11-Bold");
+        public static Font Title => _title ??= Load(Wide ? WideFont : Pixel ? "Fonts/Galmuri14" : "Fonts/GowunBatang-Bold");
 
         static Font Load(string path)
         {

@@ -21,22 +21,28 @@ namespace Lanternkeeper.View
         float _subtitleT = 99f;
 
 
-        /// <summary>GDD §26.6: one line of story when entering a zone, fading after a few seconds.</summary>
-        public void ShowZone(int zone, int loop)
+        /// <summary>
+        /// GDD §26.6: the zone's name and its line of story. Shown in the top banner's queue (critique 10 P0-5: at 0 s it
+        /// stood as a fourth text block over the first tips and the augment card); the act's name heads a zone 0.
+        /// </summary>
+        public static void ZoneTitle(int zone, int loop, out string title, out string line)
         {
-            if (_subtitle == null) return;
             var act = EnemyRoster.ForAct(loop);
             var text = act.ZoneLines[Mathf.Clamp(zone, 0, act.ZoneLines.Length - 1)];
+            int cut = text.IndexOf('\n');
+            string name = cut < 0 ? text : text.Substring(0, cut), story = cut < 0 ? "" : text.Substring(cut + 1);
             int lap = loop - (EnemyRoster.Acts.Length - 1); // past the last act it repeats
-            _subtitle.transform.localPosition = Vector3.zero;
-            _subtitleHold = 4.5f;
-            _subtitle.text = (zone == 0 ? "막 " + act.Numeral + " · " + act.Name + "\n" : "") + text + (lap > 0 ? "  (" + (lap + 1) + "회차)" : "");
-            _subtitleT = 0f;
+            string laps = lap > 0 ? $"  ({lap + 1}회차)" : "";
+            if (zone == 0) { title = $"막 {act.Numeral} · {act.Name}{laps}"; line = story.Length > 0 ? $"{name} — {story}" : name; }
+            else { title = name + laps; line = story; }
         }
+
+        /// <summary>Set while the big map is open: the zone line would print across it. Its clock keeps running.</summary>
+        public bool SubtitleHidden;
 
         void RenderSubtitle(float dt)
         {
-            if (_subtitle == null || _subtitleT > _subtitleHold) { if (_subtitle != null && _subtitle.gameObject.activeSelf) _subtitle.gameObject.SetActive(false); return; }
+            if (_subtitle == null || _subtitleT > _subtitleHold || SubtitleHidden) { if (SubtitleHidden) _subtitleT += dt; if (_subtitle != null && _subtitle.gameObject.activeSelf) _subtitle.gameObject.SetActive(false); return; }
             _subtitleT += dt;
             if (!_subtitle.gameObject.activeSelf) _subtitle.gameObject.SetActive(true);
             float a = Mathf.Clamp01(_subtitleT / 0.6f) * (1f - Mathf.Clamp01((_subtitleT - (_subtitleHold - 1f)) / 1f));
@@ -46,7 +52,7 @@ namespace Lanternkeeper.View
         /// <summary>A persistent one-line warning above the lantern (save problems); null clears it.</summary>
         public void SetWarning(string text)
         {
-            _warning.text = text ?? "";
+            _warning.text = Loc.T(text ?? "");
             _warning.gameObject.SetActive(!string.IsNullOrEmpty(text));
         }
         readonly SpriteRenderer _bossBack, _bossFill, _bossTrail;
@@ -115,6 +121,7 @@ namespace Lanternkeeper.View
             center.SetParent(camera, false);
             _subtitle = NewText(center, font, Vector3.zero, TextAnchor.MiddleCenter, 0.05f);
             _subtitle.alignment = TextAlignment.Center;
+            _subtitle.gameObject.layer = FxView.TextLayer; // the boss's name: hidden with the world text under a modal card
             _subtitle.gameObject.SetActive(false);
 
             var top = _top = new GameObject("Boss").transform;
@@ -216,11 +223,10 @@ namespace Lanternkeeper.View
             _tipSkill = s.Id;
             _tipUses = uses;
             var sb = new System.Text.StringBuilder();
-            sb.Append("<b>").Append(s.Name).Append("</b>  <color=#a8d0ff>숙련 Lv").Append(lv).Append("</color>\n");
-            sb.Append("위력 +").Append(((SkillBook.LevelPower(lv) - 1f) * 100f).ToString("0")).Append("%  범위 +")
-              .Append(((SkillBook.LevelArea(lv) - 1f) * 100f).ToString("0")).Append("%  분신 ").Append(SkillBook.LevelCopies(lv));
-            if (lv < SkillBook.MaxSkillLevel) sb.Append("\n<color=#8a8178>다음 레벨까지 ").Append(SkillBook.UsesFor(lv + 1) - uses).Append("회</color>");
-            if (s.Cooldown > 0f) sb.Append("  <color=#8a8178>재사용 ").Append(s.Cooldown.ToString("0.#")).Append("초</color>");
+            sb.Append($"<b>{Loc.T(s.Name)}</b>  <color=#a8d0ff>{Loc.T($"숙련 Lv{lv}")}</color>\n");
+            sb.Append(Loc.T($"위력 +{((SkillBook.LevelPower(lv) - 1f) * 100f).ToString("0")}%  범위 +{((SkillBook.LevelArea(lv) - 1f) * 100f).ToString("0")}%  분신 {SkillBook.LevelCopies(lv)}"));
+            if (lv < SkillBook.MaxSkillLevel) sb.Append($"\n<color=#8a8178>{Loc.T($"다음 레벨까지 {SkillBook.UsesFor(lv + 1) - uses}회")}</color>");
+            if (s.Cooldown > 0f) sb.Append($"  <color=#8a8178>{Loc.T($"재사용 대기시간 {s.Cooldown.ToString("0.#")}초")}</color>");
             _tip.text = sb.ToString();
             var at = new Vector3(_ringFrame[_tipSlot].transform.localPosition.x - 0.15f, 0.95f, 0f); // above the two HUD lines
             _tip.transform.localPosition = at;
@@ -319,7 +325,7 @@ namespace Lanternkeeper.View
                 _presetShown = headKey;
                 // 2026-11-21 재기획 §5.1: no standing key hints, and no "탤런트 포인트 있음" (talents spend themselves, so it
                 // was always on). The line only names an idle switch that changes where the hero hunts.
-                _preset.text = _world.FloorLock ? "층 고정" : _world.CodexFirst ? "도감 우선" : _world.TopLoop ? "최상층 반복" : "";
+                _preset.text = Loc.T(_world.FloorLock ? "층 고정" : _world.CodexFirst ? "도감 우선" : _world.TopLoop ? "최상층 반복" : "");
             }
         }
 
@@ -382,7 +388,7 @@ namespace Lanternkeeper.View
             if (key != _igniteShown)
             {
                 _igniteShown = key;
-                _ignite.text = on ? $"등불 점화  {secs}초" : cd > 0f ? $"점화 {secs / 60}:{secs % 60:00}" : "점화 가능";
+                _ignite.text = Loc.T(on ? $"등불 점화  {secs}초" : cd > 0f ? $"점화 {secs / 60}:{secs % 60:00}" : "점화 가능");
             }
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 4f);
             _ignite.color = on ? new Color(1f, 0.9f, 0.6f) : cd > 0f ? new Color(0.5f, 0.46f, 0.42f) : new Color(1f, 0.78f * pulse + 0.1f, 0.4f * pulse, 1f);
@@ -448,15 +454,15 @@ namespace Lanternkeeper.View
             if (key != _labelKey)
             {
                 _labelKey = key; // rebuild the text mesh only when it changes
-                string act = "막 " + _world.ActNow.Numeral;
-                string where = _world.IsActBossFloor ? act + " · 보스" : act + " · " + (_world.Zone + 1) + "-" + (_world.FloorInZone + 1);
+                string act = $"막 {_world.ActNow.Numeral}";
+                string where = _world.IsActBossFloor ? $"{act} · 보스" : $"{act} · {_world.Zone + 1}-{_world.FloorInZone + 1}";
                 int lap = _world.ActLoop - (EnemyRoster.Acts.Length - 1);
-                if (lap > 0) where += " ·" + (lap + 1) + "회차";
+                if (lap > 0) where = $"{where} ·{lap + 1}회차";
                 // GDD §11.5: "Lv 60 (+12)" — ember on, and grey ember waiting for the next rebirth.
-                string lv = "Lv " + h.Level + (h.EmberLevel > 0 ? " <color=#ffb060>+" + h.EmberLevel + "</color>" : "");
-                if (h.Level >= SimWorld.LevelCap && _world.PendingEmber > 0) lv += " <color=#8a8178>(+" + _world.PendingEmber + ")</color>";
-                if (h.WickLevel > 0) lv += " <color=#ffe7a0>심지 " + h.WickLevel + "</color>";
-                _label.text = lv + "   " + where + (_world.FastDescent ? "  <color=#9fd28a>고속 진행 ×" + _world.RepeatMul + "</color>" : "");
+                string lv = h.EmberLevel > 0 ? $"Lv {h.Level} <color=#ffb060>+{h.EmberLevel}</color> <color=#8a8178>= 통합 {h.IntegratedLevel}</color>" : $"Lv {h.Level}"; // critique 14 8
+                if (h.Level >= SimWorld.LevelCap && _world.PendingEmber > 0) lv += $" <color=#8a8178>(+{_world.PendingEmber})</color>";
+                if (h.WickLevel > 0) lv += $" <color=#ffe7a0>심지 {h.WickLevel}</color>";
+                _label.text = $"{Loc.T(lv)}   {Loc.T(where)}{(_world.FastDescent ? Loc.T($"  <color=#9fd28a>고속 진행 ×{_world.RepeatMul}</color>") : "")}";
             }
 
             RenderBoss(dt, k);
@@ -488,27 +494,36 @@ namespace Lanternkeeper.View
         }
 
         int _introFor = -1;
+        /// <summary>An act boss's name and lore line, once per boss (GameBootstrap: the top banner's slot).</summary>
+        public System.Action<string, string> BossIntro;
         float _subtitleHold = 4.5f;
 
         void RenderBoss(float dt, float k)
         {
             Enemy boss = null;
-            foreach (var e in _world.Enemies) if (e.Boss && e.Aggro && e.Alive) { boss = e; break; }
+            var enemies = _world.Enemies;
+            for (int i = 0; i < enemies.Count; i++) { var e = enemies[i]; if (e.Boss && e.Aggro && e.Alive) { boss = e; break; } } // no boxed enumerator a frame
             _bossAlpha = Mathf.MoveTowards(_bossAlpha, boss != null ? 1f : 0f, dt / 0.3f);
             if (boss != null)
             {
                 float frac = Mathf.Clamp01(boss.Stats.Hp / boss.Stats.MaxHp);
                 _bossShown = Mathf.Lerp(_bossShown, frac, k);
                 _bossTrailShown = Mathf.MoveTowards(_bossTrailShown, frac, dt * 0.35f); // damage trail
-                _bossName.text = string.IsNullOrEmpty(boss.Def.Name) ? "보스" : boss.Def.Name;
+                _bossName.text = Loc.T(string.IsNullOrEmpty(boss.Def.Name) ? "보스" : boss.Def.Name);
                 // 막 보스 등장: once per boss, its name and who it was (GDD §26.4) across the middle of the screen.
                 if (_world.IsActBossFloor && boss.Id != _introFor && _subtitle != null)
                 {
                     _introFor = boss.Id;
-                    _subtitle.transform.localPosition = new Vector3(0f, -1.7f, 0f); // under the boss bar
-                    _subtitleHold = 6f;
-                    _subtitle.text = "<b>" + boss.Def.Name + "</b>" + (string.IsNullOrEmpty(boss.Def.Lore) ? "" : "\n<size=34><i>" + boss.Def.Lore + "</i></size>");
-                    _subtitleT = 0f;
+                    // Critique 11 P0-4: the entrance goes to the top slot under the boss bar, with the phase lines after it
+                    // (in the middle of the screen it printed into the phase words over the fight).
+                    if (BossIntro != null) BossIntro(boss.Def.Name, boss.Def.Lore ?? "");
+                    else
+                    {
+                        _subtitle.transform.localPosition = new Vector3(0f, -1.7f, 0f); // under the boss bar
+                        _subtitleHold = 6f;
+                        _subtitle.text = string.IsNullOrEmpty(boss.Def.Lore) ? $"<b>{Loc.T(boss.Def.Name)}</b>" : $"<b>{Loc.T(boss.Def.Name)}</b>\n<size=34><i>{Loc.T(boss.Def.Lore)}</i></size>";
+                        _subtitleT = 0f;
+                    }
                 }
             }
             else if (_bossAlpha <= 0f) { _bossShown = _bossTrailShown = 1f; }

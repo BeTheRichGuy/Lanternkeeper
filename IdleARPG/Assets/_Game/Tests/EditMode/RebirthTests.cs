@@ -18,6 +18,19 @@ namespace Lanternkeeper.Tests
             return w;
         }
 
+        /// <summary>Critique 14: all 40 ember lit — a rebirth would give +0, so it is not offered (goal line, red dot, button).</summary>
+        [Test]
+        public void Rebirth_is_not_offered_once_every_ember_is_lit()
+        {
+            var w = AtCap(0);
+            w.Hero.EmberLevel = SimWorld.EmberCap - 1;
+            Assert.That(w.CanRebirth, Is.True, "one ember still dark");
+            w.Hero.EmberLevel = SimWorld.EmberCap;
+            Assert.That(w.CanRebirth, Is.False);
+            Assert.That(w.Rebirth(), Is.False);
+            Assert.That(w.Hero.Level, Is.EqualTo(SimWorld.LevelCap), "the level stays");
+        }
+
         [Test]
         public void Past_the_cap_xp_only_piles_up_as_grey_ember()
         {

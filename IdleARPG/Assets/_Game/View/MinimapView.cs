@@ -38,6 +38,59 @@ namespace Lanternkeeper.View
             return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y;
         }
 
+        // P2-19: where a legendary (orange) or unique (gold) fell stays pinned on the map for a while, in the item's own colours.
+        sealed class Mark { public SpriteRenderer R; public Vec2 Pos; public float Until; public bool Unique; public Rarity Rarity; }
+        const int MaxMarks = 12;
+        const float LegendaryMarkSecs = 25f, UniqueMarkSecs = 60f;
+        readonly System.Collections.Generic.List<Mark> _marks = new System.Collections.Generic.List<Mark>();
+        readonly Material _material;
+        readonly Sprite _dotSprite;
+
+        void AddMark(Item item, Vec2 pos)
+        {
+            Mark m = null;
+            foreach (var x in _marks) if (Time.time >= x.Until) { m = x; break; }
+            if (m == null && _marks.Count < MaxMarks)
+            {
+                var sr = new GameObject("loot mark").AddComponent<SpriteRenderer>();
+                sr.transform.SetParent(_map.transform, false);
+                sr.sharedMaterial = _material;
+                sr.sprite = _dotSprite;
+                sr.sortingOrder = 32041;
+                sr.maskInteraction = SpriteMaskInteraction.VisibleInsideMask;
+                _marks.Add(m = new Mark { R = sr });
+            }
+            if (m == null) // all busy: the oldest one makes way
+            {
+                m = _marks[0];
+                foreach (var x in _marks) if (x.Until < m.Until) m = x;
+            }
+            m.Pos = pos;
+            m.Unique = item.Rarity >= Rarity.Unique; // 고유·유물·신화 beat faster and bigger
+            m.Rarity = item.Rarity;
+            m.Until = Time.time + (m.Unique ? UniqueMarkSecs : LegendaryMarkSecs);
+            m.R.color = ItemStyle.Color(item.Rarity);
+            m.R.enabled = true;
+        }
+
+        void RenderMarks()
+        {
+            float size = _dotSprite != null ? _dotSprite.bounds.size.x : 1f;
+            foreach (var m in _marks)
+            {
+                if (!m.R.enabled) continue;
+                float left = m.Until - Time.time;
+                if (left <= 0f) { m.R.enabled = false; continue; }
+                // A unique beats faster and bigger than a legendary, and both fade out over their last 3 s.
+                float beat = 0.7f + 0.3f * Mathf.Sin(Time.time * (m.Unique ? 7f : 4f));
+                var c = ItemStyle.Color(m.Rarity >= Rarity.Legendary ? m.Rarity : Rarity.Legendary);
+                c.a = beat * Mathf.Clamp01(left / 3f);
+                m.R.color = c;
+                m.R.transform.localPosition = new Vector3(m.Pos.X, m.Pos.Y, 0f);
+                m.R.transform.localScale = Vector3.one * ((m.Unique ? 4.2f : 3f) * (0.9f + 0.2f * beat) / size);
+            }
+        }
+
         static readonly Color32 None = new Color32(0, 0, 0, 0);
         static readonly Color32 FloorC = new Color32(105, 92, 76, 110);
         static readonly Color32 Edge = new Color32(214, 190, 140, 235);
@@ -47,6 +100,8 @@ namespace Lanternkeeper.View
         public MinimapView(Transform camera, SimWorld world, SpriteCatalog catalog, Material material)
         {
             _world = world;
+            _material = material;
+            _dotSprite = catalog.Get("ui/dot");
             _root = new GameObject("Minimap").transform;
             _root.SetParent(camera, false);
             const float dot = 0.03125f;
@@ -114,6 +169,7 @@ namespace Lanternkeeper.View
 
         void Place()
         {
+            DamageNumbers.Suppress = Large; // world numbers would print over the big map
             _back.color = new Color(0.02f, 0.02f, 0.03f, Large ? 0.82f : 0.45f); // the big map sits over the fight: darker behind it
             if (Large)
             {
@@ -139,6 +195,7 @@ namespace Lanternkeeper.View
                 _map.sprite = Sprite.Create(_tex, new Rect(0, 0, f.Width, f.Height), Vector2.zero, 1f);
             }
             System.Array.Clear(_seen, 0, _seen.Length);
+            foreach (var m in _marks) { m.Until = 0f; m.R.enabled = false; } // a new floor: the old pins mean nothing
             for (int i = 0; i < _px.Length; i++) _px[i] = None;
             _dirty = true;
         }
@@ -158,6 +215,8 @@ namespace Lanternkeeper.View
             var f = _world.Floor;
             if (f == null) return;
             if (f != _builtFor) Build();
+            foreach (var ev in _world.Events)
+                if (ev.Type == SimEventType.Drop && ev.Item != null && ev.Item.Rarity >= Rarity.Legendary) AddMark(ev.Item, ev.Pos);
             int hx = (int)_world.Hero.Pos.X, hy = (int)_world.Hero.Pos.Y;
             for (int y = hy - RevealRadius; y <= hy + RevealRadius; y++)
             for (int x = hx - RevealRadius; x <= hx + RevealRadius; x++)
@@ -173,16 +232,26 @@ namespace Lanternkeeper.View
 
         public void Render(Vec2 heroPos)
         {
-            if (!Visible || _tex == null) return;
+            if (!Visible || _tex == null || !_root.gameObject.activeInHierarchy) { DamageNumbers.MapBox = Rect.zero; return; }
+            // 12-02 polish: hit numbers printed across the map's frame (1080p release capture: 182 · 254 · 232 on it).
+            var cam = Camera.main;
+            if (cam != null && !Large)
+            {
+                var b = _back.bounds;
+                Vector2 lo = cam.WorldToViewportPoint(b.min), hi = cam.WorldToViewportPoint(b.max);
+                DamageNumbers.MapBox = Rect.MinMaxRect(lo.x - 0.03f, lo.y - 0.05f, hi.x, hi.y); // the rise and the number's width
+            }
+            else DamageNumbers.MapBox = Rect.zero;
             if (_dirty) { _tex.SetPixels32(_px); _tex.Apply(false); _dirty = false; }
             // The dot lives in the map's pixel space (1 unit = 1 cell); 2.5 cells wide so it reads at this scale.
             _hero.transform.localPosition = new Vector3(heroPos.X, heroPos.Y, 0f);
             // Keep the hero in the middle of the box: shift the map by the hero's own (scaled) world position.
             var w = IsoProjection.ToWorld(heroPos);
             _frame.localPosition = new Vector3(-w.x * K, -w.y * K, 0f);
-            _hero.transform.localScale = Vector3.one * (2.5f / (_hero.sprite != null ? _hero.sprite.bounds.size.x : 1f));
+            _hero.transform.localScale = Vector3.one * ((Large ? 4f : 2.5f) / (_hero.sprite != null ? _hero.sprite.bounds.size.x : 1f)); // bigger on the big map, where the box is drawn larger but the cells stay small
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 4f);
             _hero.color = new Color(1f, 0.8f * pulse + 0.15f, 0.45f, 1f);
+            RenderMarks();
         }
     }
 }

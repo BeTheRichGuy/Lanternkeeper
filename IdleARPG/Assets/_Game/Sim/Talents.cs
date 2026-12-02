@@ -31,8 +31,8 @@ namespace Lanternkeeper.Sim
             {
                 case "oathknight": return b == 0 ? "심판" : b == 1 ? "수호" : "순교";
                 case "windhunter": return b == 0 ? "폭풍" : b == 1 ? "생존" : "역병";
-                case "starseer": return b == 0 ? "별불" : b == 1 ? "별의 장막" : "공허";
-                default: return b == 0 ? "잿불" : b == 1 ? "불굴" : "잿더미";
+                case "starseer": return b == 0 ? "별불" : b == 1 ? "별의 장막" : "암흑";
+                default: return b == 0 ? "화염" : b == 1 ? "불굴" : "잿더미";
             }
         }
 
@@ -50,7 +50,7 @@ namespace Lanternkeeper.Sim
         {
             { "치명타 피해 +30%", "생명력이 50% 이상인 적에게 주는 피해 +25%", "자원 최대치 강화 위력 ×1.5 → ×2" },
             { "받는 피해 −8%", "처치 시 생명력 1% 회복", "치명적인 피해를 입을 때 60초에 한 번 생명력 30%로 생존" },
-            { "공명 게이지 충전 속도 +25%", "사망 전파 횟수 +1", "대공명이 다음 원소로 한 번 더 발동 (위력 60%)" },
+            { "공명 게이지 충전 속도 +25%", "사망 연쇄 횟수 +1", "대공명이 다음 원소로 한 번 더 발동 (위력 60%)" },
         };
 
         /// <summary>A keystone is a node of 기억의 나무 now (11-21); the branch stats come from its passive nodes

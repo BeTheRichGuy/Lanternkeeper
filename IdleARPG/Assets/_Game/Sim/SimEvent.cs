@@ -1,6 +1,6 @@
 namespace Lanternkeeper.Sim
 {
-    public enum SimEventType { Hit, Death, Cast, Resonance, ChainPop, RoomCleared, FloorCleared, HeroDied, LevelUp, Rested, ChestOpened, Drop, Equip, ZoneEntered, Shot, GrandResonance, Evolved, Mastery, Leap, Pull, Ground, EventOffered, EventResolved, CampUnlocked, RuneDrop, Runeword, Unlocked, Ignited, Telegraph, Slam, BossCast, Medal, Rebirth, Achievement, Letter, SkillLevelUp, WickLevelUp, AugmentOffered, AugmentChosen }
+    public enum SimEventType { Hit, Death, Cast, Resonance, ChainPop, RoomCleared, FloorCleared, HeroDied, LevelUp, Rested, ChestOpened, Drop, Equip, ZoneEntered, Shot, GrandResonance, Evolved, Mastery, Leap, Pull, Ground, EventOffered, EventResolved, CampUnlocked, RuneDrop, Runeword, Unlocked, Ignited, Telegraph, Slam, BossCast, Medal, Rebirth, Achievement, Letter, SkillLevelUp, WickLevelUp, AugmentOffered, AugmentChosen, Milestone, HeroDowned, HeroRevived, NightmareGate, NightmareEnded, SteppedBack }
 
     /// <summary>Something that happened this tick. View reads these to spawn effects; Sim never reads them back.</summary>
     public struct SimEvent

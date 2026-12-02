@@ -12,8 +12,9 @@ namespace Lanternkeeper.View
     /// the frame, an empty one shows its part as a faint silhouette. A <see cref="SlotStyle.Cell"/> is a bag recess:
     /// rarity washes the inside and edges it, each rarity its own edge (UX plan §3.0 가: common a quiet 1 px, magic and
     /// rare 1 px in their colour, legendary 2 px, unique a double line that glints every four seconds) so the order
-    /// reads without colour too. Both carry ★ count, socket dots, lock, the compare arrow (▲▲ ▲ ▼ ◆), a "new" bar and
-    /// a hover light. Frames come from the drawn UI kit (ui/ui2_*), with plain stand-ins if a piece is missing.
+    /// reads without colour too. Both carry ★ count, sockets, lock, the compare arrow (▲▲ ▲ ▼ ◆), a "new" bar and
+    /// a hover light. 11-25: the item's sockets sit over the bottom of its picture as holes with the rune and its grade ring
+    /// in them (<see cref="SocketRow"/>; the 3 px dots at the edge read as nothing). Frames come from the drawn UI kit (ui/ui2_*), with plain stand-ins if a piece is missing.
     /// </summary>
     public sealed class SlotView
     {
@@ -26,13 +27,14 @@ namespace Lanternkeeper.View
         readonly string _frameKey, _hoverKey;
         readonly Image _glow, _wash, _frame, _icon, _hover, _newBack, _lockBody, _lockLoop;
         readonly Image[] _border = new Image[4], _inner = new Image[4];
-        readonly Image[] _pips = new Image[5];
-        readonly Image[] _sockets = new Image[3];
+        readonly Image[] _pips = new Image[7]; // ◆ per rarity step: 일반 1 … 신화 7
+        readonly SocketRow _sockets;
+        readonly float _io, _iy;
         readonly Image[] _pick = new Image[4]; // the white 2 px frame of the hovered place (tooltips no longer cover it)
         readonly Text _stars, _badge, _newText;
         readonly Outline _badgeOutline;
         readonly float _w, _h;
-        bool _isNew, _hovering, _glints;
+        bool _isNew, _hovering, _glints, _pulse;
 
         public SlotView(UiKit ui, Transform parent, float x, float y, float w, float h, SlotStyle style, string frameKey, string hoverKey = null,
             bool slicedFrame = false, float iconSize = 32f)
@@ -76,7 +78,9 @@ namespace Lanternkeeper.View
                 _pips[i] = UiKit.Fill(Root, "pip", 0f, h - 3f, pip, pip, Color.clear); // sockets: astride the bottom edge, where the gem hung
                 _pips[i].sprite = UiKit.Diamond(ui, pip);
             }
-            for (int i = 0; i < 3; i++) _sockets[i] = UiKit.Fill(Root, "socket", w - 7f, iy + 2f + i * 5f, 3f, 3f, Color.clear);
+            _io = io; _iy = iy;
+            _sockets = new SocketRow(ui, Root, SocketRow.For(sz, Mathf.Min(w, h)));
+            _sockets.Place(io, iy, sz, sz);
             _stars = UiKit.Label(Root, "", io - 2f, iy + 20f, 36f, 12f, 12, TextAnchor.LowerLeft, new Color(1f, 0.81f, 0.35f));
             // 2 px inside the cell's right edge and a size smaller (critique 6: in the 명조 set ⇄ came from a wider fallback
             // font and stuck out of the cell).
@@ -89,7 +93,9 @@ namespace Lanternkeeper.View
             _lockBody = UiKit.Fill(Root, "lock", io + 1f, iy + 4f, 6f, 4f, Color.clear);
             _lockLoop = UiKit.Fill(Root, "lock loop", io + 2f, iy + 1f, 4f, 3f, Color.clear);
             // "NEW" (UX plan A8): a 3-letter tag top left inside the cell, under the lock when there is one; replaces the blinking bar.
-            _newBack = UiKit.Fill(Root, "new back", 3f, 2f, 17f, 8f, Color.clear);
+            // Critique 11: NEW is the HUD menu's dot here too (a word in the cell, a dot on the menu, a word in the hall).
+            _newBack = UiKit.Fill(Root, "new dot", 3f, 2f, 7f, 7f, Color.clear);
+            _newBack.sprite = UiKit.Disc(ui, 7, 0);
             _newText = UiKit.Label(Root, "NEW", 3f, 2f, 17f, 8f, 8, TextAnchor.MiddleCenter, new Color(1f, 0.9f, 0.55f));
             _newText.horizontalOverflow = HorizontalWrapMode.Overflow;
             _newText.enabled = false;
@@ -144,7 +150,7 @@ namespace Lanternkeeper.View
         {
             Item = item;
             _isNew = isNew && item != null;
-            _glints = false;
+            _glints = _pulse = false;
             if (item == null)
             {
                 _icon.enabled = emptyIcon != null;
@@ -152,7 +158,7 @@ namespace Lanternkeeper.View
                 _glow.color = _wash.color = Color.clear;
                 Pips(0, Color.clear);
                 if (_style == SlotStyle.Cell) for (int i = 0; i < 4; i++) _border[i].color = _inner[i].color = Color.clear;
-                foreach (var s in _sockets) s.color = Color.clear;
+                _sockets.Show(null);
                 _stars.text = _badge.text = "";
                 _lockBody.color = _lockLoop.color = Color.clear;
                 SetNew(false, false);
@@ -167,22 +173,27 @@ namespace Lanternkeeper.View
             // whole chest one orange block).
             float glow = common ? 0f : item.Rarity >= Rarity.Legendary ? 0.55f : 0.4f;
             _glow.color = _style == SlotStyle.Socket ? new Color(rc.r, rc.g, rc.b, glow) : Color.clear;
-            // Legendary and unique cells also light up inside (20%), the rest keep the faint wash.
-            _wash.color = _style == SlotStyle.Cell ? new Color(rc.r, rc.g, rc.b, common ? 0.04f : item.Rarity >= Rarity.Legendary ? 0.2f : 0.14f) : Color.clear;
+            // Legendary and up light up inside a little more than the rest. 12-02: 13% (was 20%) — by the late game the
+            // whole chest is legendary and the 20% wash turned it one orange block in which the green ▲ was lost.
+            _wash.color = _style == SlotStyle.Cell ? new Color(rc.r, rc.g, rc.b, common ? 0.04f : item.Rarity >= Rarity.Legendary ? 0.13f : 0.1f) : Color.clear;
             if (_style == SlotStyle.Cell)
             {
                 // Every rarity has an edge now: magic had none and vanished in the bag (audit #3).
-                bool unique = item.Rarity == Rarity.Unique;
-                Edge(_border, 2f, item.Rarity == Rarity.Legendary ? 2f : 1f, common ? ItemStyle.CommonEdge : rc);
-                Edge(_inner, 4f, 1f, unique ? rc : Color.clear);
+                // 11-25: 유물 a thick double edge (two full lines), 신화 the same breathing between crimson and white
+                // (Tick), so neither is told by its colour alone; 고유 keeps its glinting inner line.
+                bool unique = item.Rarity == Rarity.Unique, relic = item.Rarity == Rarity.Relic, mythic = item.Rarity == Rarity.Mythic;
+                Edge(_border, 2f, item.Rarity == Rarity.Legendary || relic || mythic ? 2f : 1f, common ? ItemStyle.CommonEdge : rc);
+                Edge(_inner, relic || mythic ? 5f : 4f, relic || mythic ? 2f : 1f, unique || relic || mythic ? rc : Color.clear);
                 _glints = unique;
+                _pulse = mythic;
             }
             Pips((int)item.Rarity + 1, rc);
-            for (int i = 0; i < 3; i++)
-                _sockets[i].color = i >= item.Sockets ? Color.clear
-                    : i < item.RuneSlots.Count ? new Color(0.66f, 0.77f, 1f, 1f) : new Color(0.25f, 0.25f, 0.3f, 1f);
+            // A bag cell lifts the row off its bottom corners (★ left, ◆ right); the ★ then sits above the row's first hole.
+            bool cell = _style == SlotStyle.Cell, holes = item.Sockets > 0;
+            _sockets.Show(item, cell && holes ? CellLift : 0f);
             int stars = item.GreaterCount;
             _stars.text = stars <= 0 ? "" : stars == 1 ? "★" : "★" + stars;
+            _stars.rectTransform.anchoredPosition = new Vector2(_io - 2f, -(_iy + 20f - (cell && holes ? StarLift : 0f)));
             // ═ shows too where the caller compares (the bag), faint (loop 1: a blank corner could mean weaker or the same).
             _badge.text = arrow == GearArrow.Same && !showSame ? "" : ItemStyle.ArrowGlyph(arrow);
             if (ColorUtility.TryParseHtmlString(ItemStyle.ArrowHex(arrow), out var ac))
@@ -193,12 +204,15 @@ namespace Lanternkeeper.View
             SetNew(_isNew, item.Locked);
         }
 
+        /// <summary>How far a bag cell lifts its sockets and, over them, its ★ (px; checked in the 1080p captures).</summary>
+        const float CellLift = 6f, StarLift = 13f;
+
         void SetNew(bool on, bool locked)
         {
             float y = locked ? 9f : 2f; // the lock sits at y 3..8
             _newBack.rectTransform.anchoredPosition = _newText.rectTransform.anchoredPosition = new Vector2(3f, -y);
-            _newBack.color = on ? new Color(0f, 0f, 0f, 0.75f) : Color.clear;
-            _newText.enabled = on;
+            _newBack.color = on ? UiKit.Dot : Color.clear;
+            _newText.enabled = false;
         }
 
         /// <summary>An unused pooled cell: forgets its item (so no tooltip can point at a salvaged piece) and its hover.</summary>
@@ -219,6 +233,16 @@ namespace Lanternkeeper.View
             {
                 var c = t % 4f < 0.25f ? Color.white : ItemStyle.Color(Rarity.Unique);
                 if (_inner[0].color != c) foreach (var b in _inner) b.color = c;
+            }
+            if (_pulse)
+            {
+                // 신화: both edges breathe (1.6 s) from crimson towards white, the inner one half a beat behind.
+                var rc = ItemStyle.Color(Rarity.Mythic);
+                float a = 0.5f + 0.5f * Mathf.Sin(t * Mathf.PI * 2f / 1.6f), b = 0.5f + 0.5f * Mathf.Sin(t * Mathf.PI * 2f / 1.6f - 1.2f);
+                var co = Color.Lerp(rc, Color.white, 0.45f * a);
+                var ci = Color.Lerp(rc, Color.white, 0.45f * b);
+                foreach (var x in _border) x.color = co;
+                foreach (var x in _inner) x.color = ci;
             }
         }
 

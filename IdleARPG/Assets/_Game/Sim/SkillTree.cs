@@ -206,16 +206,16 @@ namespace Lanternkeeper.Sim
             {
                 case TreeNodeKind.Skill:
                     var def = SkillBook.Get(n.SkillId);
-                    if (def.Unlock > h.IntegratedLevel) return "통합 레벨 " + def.Unlock + " 필요";
+                    if (def.Unlock > h.IntegratedLevel) return $"통합 레벨 {def.Unlock} 필요";
                     break;
                 case TreeNodeKind.Key:
-                    if (BranchPoints(h, n.Branch) < KeyThreshold[n.KeyIndex]) return "해당 갈래에 " + KeyThreshold[n.KeyIndex] + "포인트 필요";
+                    if (BranchPoints(h, n.Branch) < KeyThreshold[n.KeyIndex]) return $"해당 갈래에 {KeyThreshold[n.KeyIndex]}포인트 필요";
                     break;
                 case TreeNodeKind.Evolution:
-                    if (MasteryOf(h, n.SkillId) < EvoMastery) return "숙련 " + EvoMastery + " 필요";
+                    if (MasteryOf(h, n.SkillId) < EvoMastery) return $"숙련 {EvoMastery} 필요";
                     break;
                 case TreeNodeKind.Ultimate:
-                    if (h.IntegratedLevel < SkillBook.UltimateLevel) return "통합 레벨 " + SkillBook.UltimateLevel + " 필요";
+                    if (h.IntegratedLevel < SkillBook.UltimateLevel) return $"통합 레벨 {SkillBook.UltimateLevel} 필요";
                     foreach (var other in h.TreeNodes) if (other.StartsWith("u:", StringComparison.Ordinal)) return "궁극기는 하나만 선택 가능";
                     break;
             }
@@ -251,7 +251,20 @@ namespace Lanternkeeper.Sim
 
         public static bool SkillUnlocked(Hero h, string skillId) => h.TreeNodes.Contains("s:" + skillId) || h.TreeNodes.Contains("u:" + skillId);
 
-        public static bool HasKey(Hero h, int branch, int k) => h.TreeNodes.Contains("k:" + branch + ":" + k);
+        public static bool HasKey(Hero h, int branch, int k) =>
+            h.TreeNodes.Contains(branch >= 0 && branch < KeyIdSide && k >= 0 && k < KeyIdSide ? KeyIds[branch, k] : "k:" + branch + ":" + k);
+
+        // Perf 11-26: the keystone ids, made once (HasKey is asked many times a tick and built a new string each time).
+        const int KeyIdSide = 8;
+        static readonly string[,] KeyIds = MakeKeyIds();
+
+        static string[,] MakeKeyIds()
+        {
+            var ids = new string[KeyIdSide, KeyIdSide];
+            for (int b = 0; b < KeyIdSide; b++)
+                for (int k = 0; k < KeyIdSide; k++) ids[b, k] = "k:" + b + ":" + k;
+            return ids;
+        }
 
         /// <summary>Adds the skill's taken 변형 to the ring's glyph mods.</summary>
         public static SkillMods WithTreeMods(Hero h, SkillDef skill, SkillMods m)
@@ -307,9 +320,26 @@ namespace Lanternkeeper.Sim
         /// them), their evolutions once practised, their 변형, then passives and keystones of the branch holding most
         /// of the ring, then the rest. Deterministic: the same hero always grows the same tree.
         /// </summary>
-        public static void AutoAllocate(Hero h, IList<string> wanted)
+        /// <param name="log">UX plan B6 ①: nodes this pass took that the tree did not hold before are appended, ones it
+        /// gave back are dropped, the list kept to its last <see cref="AutoLogCap"/>. Observation only: it never changes
+        /// what is taken.</param>
+        public static void AutoAllocate(Hero h, IList<string> wanted, List<string> log = null)
         {
             var t = For(h.ClassId);
+            var before = log != null ? new HashSet<string>(h.TreeNodes) : null;
+            AutoAllocateInto(h, wanted, t);
+            if (log == null) return;
+            // A pick the regrown tree gave back leaves the list (it is no longer held); new ones join at the end.
+            log.RemoveAll(id => !h.TreeNodes.Contains(id));
+            foreach (var id in h.TreeOrder) if (!before.Contains(id)) log.Add(id);
+            if (log.Count > AutoLogCap) log.RemoveRange(0, log.Count - AutoLogCap);
+        }
+
+        /// <summary>How many of 자동 분배's latest picks the tree window lists.</summary>
+        public const int AutoLogCap = 10;
+
+        static void AutoAllocateInto(Hero h, IList<string> wanted, TreeDef t)
+        {
             h.TreeNodes.Clear();
             h.TreeOrder.Clear();
             var ring = new List<string>();

@@ -20,12 +20,38 @@ namespace Lanternkeeper.Tests
         }
 
         [Test]
+        public void Each_rebirth_opens_its_own_monologue()
+        {
+            var w = new SimWorld(98) { HeroBrainEnabled = false, EnemyBrainEnabled = false };
+            for (int n = 1; n <= 5; n++)
+            {
+                string id = n == 1 ? "rebirth" : "rebirth" + n;
+                for (int i = 0; i < 25; i++) w.Tick();
+                Assert.That(w.Hero.Letters.Contains(id), Is.False, id + " must wait for rebirth " + n);
+                w.Hero.Rebirths = n;
+                for (int i = 0; i < 25; i++) w.Tick();
+                Assert.That(w.Hero.Letters.Contains(id), Is.True, id + " opens at rebirth " + n);
+            }
+        }
+
+        [Test]
         public void Class_fragments_go_only_to_their_class()
         {
             var w = new SimWorld(96, "windhunter");
             var ids = w.LettersFor().Select(l => l.Id).ToList();
             Assert.That(ids, Does.Contain("frag_wind"));
             Assert.That(ids, Does.Not.Contain("frag_ash"));
+        }
+
+        [Test]
+        public void The_last_tier_letter_waits_for_its_first_clear()
+        {
+            var w = new SimWorld(7);
+            w.Tick();
+            Assert.That(w.Hero.Letters.Contains("swallower"), Is.False);
+            w.NightmareRecord.FirstClears.Add(Nightmare.MaxTier);
+            for (int i = 0; i < 20; i++) w.Tick();
+            Assert.That(w.Hero.Letters.Contains("swallower"), Is.True, "12-01: the nightmare's last tier opens its letter");
         }
 
         [Test]

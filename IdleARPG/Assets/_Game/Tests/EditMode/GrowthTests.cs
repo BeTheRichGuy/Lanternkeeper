@@ -272,21 +272,56 @@ namespace Lanternkeeper.Tests
             float Ratio(string cls)
             {
                 var w = With(cls, 31);
-                float k = HeroStats.RangedPowerPerLevel;
+                float k = HeroStats.RangedPowerPerLevel, kw = HeroStats.WindhunterPowerPerLevel;
                 try
                 {
                     HeroStats.RangedPowerPerLevel = 0f;
+                    HeroStats.WindhunterPowerPerLevel = 0f;
                     HeroStats.Recompute(w.Hero);
                     float plain = w.Hero.Stats.Damage;
                     HeroStats.RangedPowerPerLevel = k;
+                    HeroStats.WindhunterPowerPerLevel = kw;
                     HeroStats.Recompute(w.Hero);
                     return w.Hero.Stats.Damage / plain;
                 }
-                finally { HeroStats.RangedPowerPerLevel = k; HeroStats.Recompute(w.Hero); }
+                finally { HeroStats.RangedPowerPerLevel = k; HeroStats.WindhunterPowerPerLevel = kw; HeroStats.Recompute(w.Hero); }
             }
             Assert.That(Ratio("starseer"), Is.EqualTo(1f + HeroStats.RangedPowerPerLevel * 30).Within(1e-3f));
-            Assert.That(Ratio("windhunter"), Is.EqualTo(1f + HeroStats.RangedPowerPerLevel * 30).Within(1e-3f));
+            Assert.That(Ratio("windhunter"), Is.EqualTo(1f + HeroStats.WindhunterPowerPerLevel * 30).Within(1e-3f));
             Assert.That(Ratio("ashknight"), Is.EqualTo(1f).Within(1e-4f));
+        }
+
+        /// <summary>11-25 class balance: past the level cap the 40 ember levels go to each class's weak side.</summary>
+        [Test]
+        public void Ember_levels_give_the_ashknight_power_and_the_ranged_life()
+        {
+            // The same integrated-100 hero with the two ember rules off and on: the ratio is the rule alone.
+            float Ratio(string cls, bool hp)
+            {
+                var w = With(cls, SimWorld.LevelCap);
+                w.Hero.EmberLevel = SimWorld.EmberCap;
+                float kp = HeroStats.AshEmberPowerPerLevel, kh = HeroStats.RangedEmberHpPerLevel;
+                try
+                {
+                    HeroStats.AshEmberPowerPerLevel = 0f;
+                    HeroStats.RangedEmberHpPerLevel = 0f;
+                    HeroStats.Recompute(w.Hero);
+                    float plain = hp ? w.Hero.Stats.MaxHp : w.Hero.Stats.Damage;
+                    HeroStats.AshEmberPowerPerLevel = kp;
+                    HeroStats.RangedEmberHpPerLevel = kh;
+                    HeroStats.Recompute(w.Hero);
+                    return (hp ? w.Hero.Stats.MaxHp : w.Hero.Stats.Damage) / plain;
+                }
+                finally { HeroStats.AshEmberPowerPerLevel = kp; HeroStats.RangedEmberHpPerLevel = kh; HeroStats.Recompute(w.Hero); }
+            }
+            Assert.That(Ratio("ashknight", false), Is.EqualTo(1f + HeroStats.AshEmberPowerPerLevel * SimWorld.EmberCap).Within(1e-3f));
+            Assert.That(Ratio("oathknight", false), Is.EqualTo(1f).Within(1e-3f), "the tank's ember levels add no power");
+            Assert.That(Ratio("windhunter", false), Is.EqualTo(1f).Within(1e-3f), "only the ashknight's ember levels add power");
+            Assert.That(Ratio("starseer", false), Is.EqualTo(1f).Within(1e-3f));
+            Assert.That(Ratio("oathknight", true), Is.EqualTo(1f).Within(1e-3f), "only the ranged ember levels add life");
+            Assert.That(Ratio("windhunter", true), Is.EqualTo(1f + HeroStats.RangedEmberHpPerLevel * SimWorld.EmberCap).Within(1e-3f));
+            Assert.That(Ratio("starseer", true), Is.EqualTo(1f + HeroStats.RangedEmberHpPerLevel * SimWorld.EmberCap).Within(1e-3f));
+            Assert.That(Ratio("ashknight", true), Is.EqualTo(1f).Within(1e-3f));
         }
 
         [Test]

@@ -35,11 +35,11 @@ namespace Lanternkeeper.View
         {
             switch (e)
             {
-                case Element.Ember: return "잿불";
-                case Element.Frost: return "서리";
-                case Element.Shock: return "전격";
-                case Element.Rot: return "부패";
-                case Element.Void: return "공허";
+                case Element.Ember: return "화염";
+                case Element.Frost: return "냉기";
+                case Element.Shock: return "번개";
+                case Element.Rot: return "독";
+                case Element.Void: return "암흑";
                 default: return "무속성";
             }
         }
@@ -69,7 +69,8 @@ namespace Lanternkeeper.View
         /// The card text. <paramref name="elem"/> is the element the skill casts in this slot (a glyph may convert it;
         /// <see cref="Element.None"/> takes the skill's own). <paramref name="sigil"/> is the slot's glyph, or None.
         /// </summary>
-        public static string Build(Hero h, SkillDef s, bool brief = false, Element elem = Element.None, Sigil sigil = Sigil.None, bool title = true)
+        public static string Build(Hero h, SkillDef s, bool brief = false, Element elem = Element.None, Sigil sigil = Sigil.None, bool title = true,
+            bool hideUnpracticed = false)
         {
             if (s == null) return "";
             var sb = new StringBuilder();
@@ -91,7 +92,7 @@ namespace Lanternkeeper.View
             {
                 float now = h.Stats.Damage * s.Power * SkillBook.LevelPower(lv);
                 sb.Append("공격력의 ").Append((s.Power * 100f).ToString("0")).Append("%");
-                if (now >= 1f) sb.Append(" (지금 약 ").Append(DamageNumbers.Short(now)).Append(")");
+                if (now >= 1f) sb.Append(" (지금 약 ").Append(DamageNumbers.Display(now)).Append(")");
                 sb.Append(" · ");
             }
             if (s.Cooldown > 0f) sb.Append("재사용 ").Append(s.Cooldown.ToString("0.#")).Append("초");
@@ -114,7 +115,9 @@ namespace Lanternkeeper.View
                 return sb.ToString();
             }
 
-            // 숙련: what it gives now and when the next copy comes.
+            // 숙련: what it gives now and when the next copy comes. An ultimate never cast has only zeros here (critique 8 §2.6).
+            if (!(hideUnpracticed && uses == 0))
+            {
             sb.Append("\n<color=").Append(Practice).Append(">숙련 ").Append(lv).Append("</color>  위력 +").Append(((SkillBook.LevelPower(lv) - 1f) * 100f).ToString("0"))
               .Append("% · 범위 +").Append(((SkillBook.LevelArea(lv) - 1f) * 100f).ToString("0")).Append("% · 분신 ").Append(SkillBook.LevelCopies(lv));
             if (SkillBook.LevelCopies(lv) > 0) // what 분신 means, where the number is (loop 2)
@@ -122,6 +125,7 @@ namespace Lanternkeeper.View
             if (lv < SkillBook.MaxSkillLevel)
                 sb.Append("\n<color=").Append(Dim).Append(">다음 숙련까지 ").Append((SkillBook.UsesFor(lv + 1) - uses).ToString("N0")).Append("회 · 분신 +1은 숙련 ")
                   .Append((SkillBook.LevelCopies(lv) + 1) * SkillBook.CopyEvery).Append("</color>");
+            }
 
             // Evolution: what it becomes and what changes.
             if (s.IsEvolution)

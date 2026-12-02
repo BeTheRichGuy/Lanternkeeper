@@ -192,5 +192,84 @@ namespace Lanternkeeper.Tests
             Assert.That(n[(int)Rarity.Legendary], Is.EqualTo(0));
             Assert.That(w.SalvageAll(), Is.EqualTo(n.Sum()));
         }
+
+        [Test]
+        public void Salvage_all_with_legendaries_takes_them_but_keeps_uniques_stars_and_locked()
+        {
+            // Critique 9 P0: a bag full of legendaries had no way out of 일괄 분해; "전설도 포함" opens one.
+            var w = World();
+            var plain = Make(w, Rarity.Magic, Slot.Belt);
+            var legendary = Make(w, Rarity.Legendary, Slot.Belt);
+            var lockedLegendary = Make(w, Rarity.Legendary, Slot.Boots);
+            lockedLegendary.Locked = true;
+            var starLegendary = Make(w, Rarity.Legendary, Slot.Boots);
+            var line = starLegendary.Affixes[0];
+            line.Greater = true;
+            starLegendary.Affixes[0] = line;
+            w.Bag.Items.AddRange(new[] { plain, legendary, lockedLegendary, starLegendary });
+
+            var n = w.BulkSalvageCounts(withLegendary: true);
+            Assert.That(n[(int)Rarity.Legendary], Is.EqualTo(1));
+            Assert.That(n.Sum(), Is.EqualTo(2));
+            Assert.That(w.BulkSalvageCounts().Sum(), Is.EqualTo(1), "the plain call still keeps legendaries");
+            Assert.That(w.SalvageAll(withLegendary: true), Is.EqualTo(2));
+            Assert.That(w.Bag.Items, Is.EquivalentTo(new[] { lockedLegendary, starLegendary }));
+        }
+
+        static Item Star(SimWorld w, Rarity r, Slot slot)
+        {
+            var it = Make(w, r, slot);
+            var line = it.Affixes[0];
+            line.Greater = true;
+            it.Affixes[0] = line;
+            return it;
+        }
+
+        [Test]
+        public void Salvage_groups_take_legendary_and_ancient_only_when_chosen()
+        {
+            var w = World();
+            var magic = Make(w, Rarity.Magic, Slot.Belt);
+            var legendary = Make(w, Rarity.Legendary, Slot.Belt);
+            var starRare = Star(w, Rarity.Rare, Slot.Boots);
+            var starLegendary = Star(w, Rarity.Legendary, Slot.Helm);
+            var unique = Make(w, Rarity.Legendary, Slot.Amulet);
+            unique.Rarity = Rarity.Unique; // Roll turns a slotted unique into a legendary
+            var locked = Make(w, Rarity.Legendary, Slot.Gloves);
+            locked.Locked = true;
+            var worn = Make(w, Rarity.Legendary, Slot.Armor);
+            w.Loadouts[1] = new Loadout { Saved = true };
+            w.Loadouts[1].Gear.Add(worn.Uid);
+            w.Bag.Items.AddRange(new[] { magic, legendary, starRare, starLegendary, unique, locked, worn });
+
+            Assert.That(w.BulkSalvageCounts(SalvageGroups.Default).Sum(), Is.EqualTo(1), "plain only: the magic piece");
+            Assert.That(w.BulkSalvageCounts(SalvageGroups.Legendary).Sum(), Is.EqualTo(1));
+            var star = w.BulkSalvageCounts(SalvageGroups.Ancient);
+            Assert.That(star[(int)Rarity.Rare] + star[(int)Rarity.Legendary], Is.EqualTo(2), "a ★ line is 고대 whatever the rarity");
+            var all = w.BulkSalvageCounts(SalvageGroups.All);
+            Assert.That(all.Sum(), Is.EqualTo(4));
+            Assert.That(all[(int)Rarity.Unique], Is.EqualTo(0), "uniques are never taken");
+
+            w.SalvageGroupTotals(out var counts, out var shards);
+            Assert.That(counts[SimWorld.GroupIndex(SalvageGroups.Ancient)], Is.EqualTo(2));
+            Assert.That(counts[SimWorld.GroupIndex(SalvageGroups.Legendary)], Is.EqualTo(1), "locked and other-loadout pieces are not offered");
+
+            int ash = w.Bag.AshShards, expect = w.BulkSalvageShards(SalvageGroups.Ancient);
+            Assert.That(w.SalvageAll(SalvageGroups.Ancient), Is.EqualTo(2));
+            Assert.That(w.Bag.AshShards - ash, Is.EqualTo(expect));
+            Assert.That(w.Bag.Items, Is.EquivalentTo(new[] { magic, legendary, unique, locked, worn }));
+            Assert.That(w.SalvageAll(SalvageGroups.All), Is.EqualTo(2), "magic and legendary");
+            Assert.That(w.Bag.Items, Is.EquivalentTo(new[] { unique, locked, worn }));
+        }
+
+        [Test]
+        public void An_unchosen_ancient_stays_even_when_its_rarity_is_chosen()
+        {
+            var w = World();
+            var star = Star(w, Rarity.Rare, Slot.Boots);
+            w.Bag.Items.Add(star);
+            Assert.That(w.SalvageAll(SalvageGroups.Default | SalvageGroups.Legendary), Is.EqualTo(0));
+            Assert.That(w.SalvageAll(SalvageGroups.Ancient), Is.EqualTo(1));
+        }
     }
 }

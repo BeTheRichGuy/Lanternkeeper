@@ -11,6 +11,7 @@ Shader "Lanternkeeper/ActorSprite"
         _Lift ("Lift toward white (dark art)", Range(0, 1)) = 0
         _Flash ("Hit flash (rgb colour, a amount)", Color) = (1, 1, 1, 0)
         _Dissolve ("Dissolve (rgb burning edge, a amount)", Color) = (1, 0.5, 0.15, 0)
+        _BodyA ("Body opacity (outline kept)", Range(0, 1)) = 1
     }
 
     SubShader
@@ -26,13 +27,15 @@ Shader "Lanternkeeper/ActorSprite"
         TEXTURE2D(_MainTex);
         SAMPLER(sampler_MainTex);
 
+        // No _MainTex_TexelSize here: the 2D SRP Batcher refuses a material with _TexelSize / _ST in UnityPerMaterial (the
+        // sprite's texture is per renderer), so the texel size is read from the texture itself in Frag (perf 11-26).
         CBUFFER_START(UnityPerMaterial)
-            float4 _MainTex_TexelSize;
             half4 _OutlineColor;
             half4 _RimColor;
             half _Lift;
             half4 _Flash;
             half4 _Dissolve;
+            half _BodyA;
         CBUFFER_END
 
         struct Attributes { float3 positionOS : POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; };
@@ -58,7 +61,8 @@ Shader "Lanternkeeper/ActorSprite"
         half4 Frag(Varyings i) : SV_Target
         {
             half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
-            float2 t = _MainTex_TexelSize.xy;
+            float2 size; _MainTex.GetDimensions(size.x, size.y);
+            float2 t = 1.0 / size; // what _MainTex_TexelSize.xy held
             half up = A(i.uv + float2(0, t.y));
             half around = max(max(A(i.uv + float2(t.x, 0)), A(i.uv - float2(t.x, 0))), max(up, A(i.uv - float2(0, t.y))));
 
@@ -67,7 +71,7 @@ Shader "Lanternkeeper/ActorSprite"
             half3 rgb = lerp(tex.rgb, _RimColor.rgb, rim);
             rgb = (rgb + (1 - rgb) * _Lift) * i.color.rgb; // art drawn too dark for its floor is lifted a step
             rgb = lerp(rgb, _Flash.rgb, _Flash.a); // hit flash: past the art's own brightness, which vertex colour cannot reach
-            half body = tex.a * i.color.a;
+            half body = tex.a * i.color.a * _BodyA; // _BodyA < 1: the hero's see-through silhouette (mostly outline)
             if (_Dissolve.a > 0)
             {
                 float2 cell = floor(i.uv / t);                                     // per art texel, but a smooth field:

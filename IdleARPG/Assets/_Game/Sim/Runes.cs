@@ -36,8 +36,49 @@ namespace Lanternkeeper.Sim
             }
         }
 
-        /// <summary>What a socketed rune adds to its item.</summary>
+        // ---------- 11-25 룬 등급 (docs/design/1125_sockets_runes.md §1): the twelve in their order are four grades of three ----------
+
+        public const int Grades = 4;
+
+        /// <summary>1 잿 … 12 문 — the upgrade order (3 → next) and the drop order (deeper floors open higher runes). 0 for None.</summary>
+        public static int Rank(Rune r) => r <= Rune.None || r > Rune.Gate ? 0 : (int)r;
+
+        /// <summary>1 일반 (잿·서리·천둥) · 2 고급 (부패·공허·등불) · 3 희귀 (맹세·피·별) · 4 전설 (바람·뼈·문); 0 for None.</summary>
+        public static int Grade(Rune r) => Rank(r) == 0 ? 0 : (Rank(r) - 1) / 3 + 1;
+
+        public static string GradeName(int grade)
+        {
+            switch (grade)
+            {
+                case 1: return "일반";
+                case 2: return "고급";
+                case 3: return "희귀";
+                case 4: return "전설";
+                default: return "";
+            }
+        }
+
+        /// <summary>
+        /// How much a rune's own value grows with its place: +6% a rank, and a step at each grade line (×1.05, ×1.10, ×1.15).
+        /// The grade is not multiplied in again (one scale, not two). 잿 ×1.00 … 천둥 ×1.12, 부패 ×1.239, 문 ×1.909.
+        /// </summary>
+        public static float Scale(Rune r)
+        {
+            int rank = Rank(r);
+            if (rank == 0) return 0f;
+            float step = Grade(r) == 2 ? 1.05f : Grade(r) == 3 ? 1.10f : Grade(r) == 4 ? 1.15f : 1f;
+            return (1f + 0.06f * (rank - 1)) * step;
+        }
+
+        /// <summary>What a socketed rune adds to its item: its own value × <see cref="Scale"/>.</summary>
         public static (Stat stat, float value) StatOf(Rune r)
+        {
+            var (stat, value) = BaseStatOf(r);
+            return (stat, value * Scale(r));
+        }
+
+        /// <summary>The rune's own value before its grade (the numbers from GDD §8.7).</summary>
+        public static (Stat stat, float value) BaseStatOf(Rune r)
         {
             switch (r)
             {
@@ -61,7 +102,7 @@ namespace Lanternkeeper.Sim
         public static readonly RunewordDef[] Words =
         {
             new RunewordDef { Id = "rw_cycle",         Name = "순환",       Recipe = new[] { Rune.Ash, Rune.Frost, Rune.Thunder },  Text = "정방향 공명 피해 +25%" },
-            new RunewordDef { Id = "rw_lanternkeeper", Name = "등불지기",   Recipe = new[] { Rune.Lantern, Rune.Oath, Rune.Lantern }, Text = "사망 전파 횟수 +1" },
+            new RunewordDef { Id = "rw_lanternkeeper", Name = "등불지기",   Recipe = new[] { Rune.Lantern, Rune.Oath, Rune.Lantern }, Text = "사망 연쇄 횟수 +1" },
             new RunewordDef { Id = "rw_starpath",      Name = "별의 길",    Recipe = new[] { Rune.Star, Rune.Wind, Rune.Star },     Text = "공명 게이지 충전 속도 +20%" },
             new RunewordDef { Id = "rw_bonecitadel",   Name = "뼈의 성채",  Recipe = new[] { Rune.Bone, Rune.Oath, Rune.Bone },     Text = "받는 피해 −10%" },
             new RunewordDef { Id = "rw_firering",      Name = "화염의 고리", Recipe = new[] { Rune.Ash, Rune.Ash },                 Text = "자원 최대치 강화 위력 +50%" },
@@ -107,7 +148,7 @@ namespace Lanternkeeper.Sim
         /// </summary>
         public static bool AutoSocket(Item item, int[] bag)
         {
-            if (item == null || item.Sockets < 2 || item.RuneSlots == null || item.RuneSlots.Count > 0) return false;
+            if (item == null || item.NoAutoSocket || item.Sockets < 2 || item.RuneSlots == null || item.RuneSlots.Count > 0) return false;
             foreach (var w in Words)
             {
                 if (w.Recipe.Length != item.Sockets) continue;

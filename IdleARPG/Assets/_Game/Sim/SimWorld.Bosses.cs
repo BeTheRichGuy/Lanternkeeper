@@ -15,15 +15,65 @@ namespace Lanternkeeper.Sim
             public Vec2 Pos;
             public float Radius, Damage;
             public double At;
+            /// <summary>When it was drawn (E3: a hero notices it a reaction time later).</summary>
+            public double Born;
             public int Source;
             public string Fx;
         }
 
         readonly List<Telegraph> _telegraphs = new List<Telegraph>();
 
+        // ---------- 11-25 보스 대 원거리 (희승: "악마사냥꾼 기준으로 보스 이동속도가 너무 낮아서 보스가 전혀 안때리더라고") ----------
+        // Bosses walked at 1.0 against a hero at 5+, so a bow or a staff kited them for the whole fight. Two rules from the
+        // usual ARPG kit, read from the boss's EnemyDef: a chase pace tied to the hero's, and a drawn rush when the hero has
+        // stayed out of reach and unhurt by it. A melee hero standing in its face is hit anyway and never sees the rush.
+
+        /// <summary>The rush starts only with the hero farther than this; it is drawn this long ahead and lands this wide.</summary>
+        public const float GapMinDist = 3f, GapRadius = 1.4f, GapDamageMul = 1.5f;
+        public const double GapWindup = 0.8;
+
+        /// <summary>A chasing boss's step: its own, or the set share of the hero's speed if that is longer.</summary>
+        float BossChaseStep(Enemy e, float own) => Math.Max(own, Hero.Stats.MoveSpeed * ShrineMoveMul * e.Def.ChaseHeroPct * Dt);
+
+        /// <summary>While a rush is under way the boss does nothing else (EnemyThink and the techniques wait).</summary>
+        bool BossRushing(Enemy e) => Time < e.GapLandAt;
+
+        void GapThink(Enemy e)
+        {
+            if (BossRushing(e))
+            {
+                // Covers the drawn distance evenly, so it arrives as the circle lands.
+                double left = e.GapLandAt - Time;
+                float step = Vec2.Dist(e.Pos, e.GapTo) * (float)Math.Min(1.0, Dt / Math.Max(Dt, left));
+                e.Pos = Vec2.MoveToward(e.Pos, e.GapTo, step);
+                if ((e.GapTo - e.Pos).LengthSq > 1e-6f) e.Facing = (e.GapTo - e.Pos).Normalized;
+                return;
+            }
+            if (e.Def.GapEvery <= 0f || Time < e.StunUntil) return;
+            if (e.GapReadyAt == 0) { e.GapReadyAt = Time + e.Def.GapEvery; return; }
+            if (Time < e.GapReadyAt || Vec2.Dist(e.Pos, Hero.Pos) <= GapMinDist) return;
+            if (!Floor.IsWalkable(Hero.Pos) || !Pathfinder.ClearLine(Floor, e.Pos, Hero.Pos)) return;
+            e.GapFrom = e.Pos;
+            e.GapTo = Hero.Pos;
+            e.GapLandAt = Time + GapWindup;
+            e.GapReadyAt = e.GapLandAt + e.Def.GapEvery;
+            AddTelegraph(e, Hero.Pos, GapRadius, e.Stats.Damage * GapDamageMul, GapWindup, "boss_rush");
+            Events.Add(new SimEvent { Type = SimEventType.BossCast, SourceId = e.Id, Pos = e.Pos, SkillId = "boss_rush", Text = e.Def.GapName });
+        }
+
+        /// <summary>Called whenever an enemy hurts the hero: a boss that lands blows has no need to rush.</summary>
+        void BossHurtHero(Enemy e)
+        {
+            if (e.Boss && e.Def.GapEvery > 0f && e.GapReadyAt > 0) e.GapReadyAt = Math.Max(e.GapReadyAt, Time + e.Def.GapEvery);
+        }
+
         void BossThink(Enemy e)
         {
-            if (!e.Boss || !IsActBossFloor || !e.Aggro || Time < e.StunUntil) return;
+            if (!e.Boss || !e.Aggro) return;
+            GapThink(e);
+            if (BossRushing(e)) return;
+            if (MonsterAi && ToughAi) BossPhaseThink(e); // 11-25 E3: phases, minions, enrage, nemeses (SimWorld.MonsterAI)
+            if (!IsActBossFloor || Time < e.StunUntil) return;
             if (e.NextSlam == 0) { e.NextSlam = Time + 4.0; e.NextSpecial = Time + 9.0; }
             // Techniques come with the boss's kit (EnemyDef.Kit), so a new act boss picks one of the five sets.
             string kit = e.Def.Kit;
@@ -136,7 +186,7 @@ namespace Lanternkeeper.Sim
 
         void AddTelegraph(Enemy source, Vec2 at, float radius, float damage, double delay, string fx)
         {
-            _telegraphs.Add(new Telegraph { Pos = at, Radius = radius, Damage = damage, At = Time + delay, Source = source.Id, Fx = fx });
+            _telegraphs.Add(new Telegraph { Pos = at, Radius = radius, Damage = damage, At = Time + delay, Born = Time, Source = source.Id, Fx = fx });
             Events.Add(new SimEvent { Type = SimEventType.Telegraph, SourceId = source.Id, Pos = at, Value = radius, Depth = (int)Math.Round(delay / Dt), SkillId = fx });
         }
 
@@ -160,6 +210,7 @@ namespace Lanternkeeper.Sim
         /// <summary>Step out of a drawn danger (all stances but 돌격). True while dodging, which spends the hero's turn.</summary>
         bool DodgeTelegraph()
         {
+            if (MonsterAi && ToughAi) return DodgeSmart(); // 11-25 E3: loops and nightmare — the nearest safe spot (SimWorld.MonsterAI)
             if (Stance == Stance.Charge) return false;
             foreach (var t in _telegraphs)
             {

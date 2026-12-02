@@ -61,7 +61,8 @@ namespace Lanternkeeper.Sim
         public int Deaths { get; private set; }
         public Floor Floor { get; private set; }
         public readonly Hero Hero;
-        readonly List<Enemy> _enemies = new List<Enemy>();
+        /// <summary>Not readonly: a party member's world shares the dungeon's list (SimWorld.Party).</summary>
+        List<Enemy> _enemies = new List<Enemy>();
         public IReadOnlyList<Enemy> Enemies => _enemies;
         public readonly List<SimEvent> Events = new List<SimEvent>();
 
@@ -79,10 +80,14 @@ namespace Lanternkeeper.Sim
         public const int AutoSalvageMax = (int)Rarity.Rare;
 
         public bool IsJunk(Item it) =>
-            !it.Locked && it.GreaterCount == 0 && it.Sockets < 2 && it.Rarity < Rarity.Legendary && (int)it.Rarity <= AutoSalvage;
+            !it.Locked && it.Rarity < Rarity.Legendary && it.GreaterCount == 0 &&
+            ((it.Sockets < 2 && (int)it.Rarity <= AutoSalvage) // the step
+             || (AutoSalvage >= 0 && LootFilter.PresetSalvages(Filter, it, Hero.ClassId, CustomRules))); // P2-21 루트 필터 (off with 자동 분해 끔)
         /// <summary>The player's own loot rules (재기획 §8), used when <see cref="Filter"/> is 직접.</summary>
         public readonly List<LootRule> CustomRules = LootFilter.StarterRules();
         public bool AutoEquip = true;
+        /// <summary>This character was begun (or played) in the demo build (<see cref="SaveData.DemoOrigin"/>; no rule reads it).</summary>
+        public bool DemoOrigin;
         /// <summary>
         /// The last auto-equip, kept so the gear window can put the old piece back (UX plan A6: what the game did on its
         /// own can be undone). <see cref="AshPaid"/> &gt; 0 when the old piece already went to ash (자동 분해, or a full
@@ -101,6 +106,8 @@ namespace Lanternkeeper.Sim
         public readonly HashSet<int> AutoEquipDeclined = new HashSet<int>();
         public int NextItemUid = 1;
         public bool FirstLegendaryGiven;
+        /// <summary>GDD §8.1·§11.4: the first act boss from act II on drops a unique if none has come yet (save, per hero).</summary>
+        public bool FirstUniqueGiven;
         public int Kills { get; private set; }
         /// <summary>The last three kept or equipped drops, newest first (diorama HUD).</summary>
         public readonly List<Item> RecentDrops = new List<Item>();
@@ -171,7 +178,9 @@ namespace Lanternkeeper.Sim
                 NextItemUid = NextItemUid,
                 AshShards = Bag.AshShards,
                 LanternOil = Bag.LanternOil,
+                MythicShards = Bag.MythicShards,
                 FirstLegendaryGiven = FirstLegendaryGiven,
+                FirstUniqueGiven = FirstUniqueGiven,
                 Filter = (int)Filter,
                 AutoSalvage = AutoSalvage,
                 Augments = new List<string>(Hero.Augments),
@@ -224,6 +233,13 @@ namespace Lanternkeeper.Sim
             s.TreeAuto = Hero.TreeAuto;
             s.LegacyEvolved.AddRange(Hero.LegacyEvolved);
             s.ResonanceCounts.AddRange(Hero.ResonanceCounts);
+            WriteUnlocks(s);
+            WriteSeenGear(s);
+            WriteLoadouts(s);
+            WriteMilestones(s);
+            WriteTown(s);
+            WriteNightmare(s);
+            s.DemoOrigin = DemoOrigin || Edition.Demo;
             return s;
         }
 
@@ -242,6 +258,7 @@ namespace Lanternkeeper.Sim
             int drops = (int)Math.Round(DropsPerMinute * minutes * OfflineRules.Efficiency);
 
             int ash0 = Bag.AshShards;
+            var worn0 = (Item[])Hero.Gear.Spots.Clone(); // D9: what the hero wore before the auto-equips while away
             Events.Clear();
             _eventsAtTickEnd = 0;
             // XP rate already includes gear XP bonuses, so add it raw.
@@ -295,6 +312,11 @@ namespace Lanternkeeper.Sim
             }
             r.LevelAfter = Hero.Level;
             r.AshGained = Bag.AshShards - ash0;
+            for (int i = 0; i < worn0.Length; i++)
+                if (Hero.Gear.Spots[i] != null && Hero.Gear.Spots[i] != worn0[i])
+                    r.Swaps.Add(new AutoSwap { New = Hero.Gear.Spots[i], Old = worn0[i], Spot = (EquipSpot)i });
+            if (Hero.Rebirths == 0) // a reborn hero already has them all (as AnnounceUnlocks)
+                for (int lv = r.LevelBefore + 1; lv <= r.LevelAfter; lv++) r.Opened.AddRange(UnlocksAt(lv));
             return r;
         }
 
@@ -320,6 +342,7 @@ namespace Lanternkeeper.Sim
                 {
                     ItemGen.AdoptForClass(e.Item, h.ClassId); // gear from before class bases becomes this class's
                     ItemGen.AdoptUnique(e.Item); // a unique from before 11-24 gets its id and its own power
+                    ItemGen.AdoptEnhance(e.Item); // 11-25: 명품화 becomes the nearest 강화 level
                     // Another class's unique worn from an older save comes off into the bag (it can't be worn now).
                     if (!HeroStats.FitsClass(e.Item, h.ClassId)) { offClass.Add(e.Item); maxUid = Math.Max(maxUid, e.Item.Uid); continue; }
                     h.Gear.Spots[e.Spot] = e.Item;
@@ -333,13 +356,15 @@ namespace Lanternkeeper.Sim
             w._minuteKills0 = s.Kills;
             w.Bag.Items.Clear();
             foreach (var it in s.Bag)
-                if (it != null && ItemData.HasBase(it.BaseId)) { ItemGen.AdoptForClass(it, h.ClassId); ItemGen.AdoptUnique(it); w.Bag.Items.Add(it); maxUid = Math.Max(maxUid, it.Uid); }
+                if (it != null && ItemData.HasBase(it.BaseId)) { ItemGen.AdoptForClass(it, h.ClassId); ItemGen.AdoptUnique(it); ItemGen.AdoptEnhance(it); w.Bag.Items.Add(it); maxUid = Math.Max(maxUid, it.Uid); }
             w.Bag.Items.AddRange(offClass); // taken off above; Trim below keeps the bag at forty
             w.NextItemUid = Math.Max(Math.Max(1, s.NextItemUid), maxUid + 1); // never reuse a uid
             w._dropsTotal = 0;
             w.Bag.AshShards = s.AshShards;
             w.Bag.LanternOil = Math.Max(0, s.LanternOil);
+            w.Bag.MythicShards = Math.Max(0, s.MythicShards);
             w.FirstLegendaryGiven = s.FirstLegendaryGiven;
+            w.FirstUniqueGiven = s.FirstUniqueGiven;
             w.Filter = (FilterPreset)Math.Max(0, Math.Min((int)FilterPreset.Custom, s.Filter)); // every preset survives a load
             w.AutoSalvage = Math.Max(-1, Math.Min(AutoSalvageMax, s.AutoSalvage));
             w.LoadAugments(s);
@@ -413,6 +438,13 @@ namespace Lanternkeeper.Sim
                 for (int i = 0; i < Math.Min(s.ResonanceCounts.Count, h.ResonanceCounts.Length); i++) h.ResonanceCounts[i] = s.ResonanceCounts[i];
             w.RefreshRing();
             w.GoToFloor(Math.Max(0, s.FloorIndex));
+            w.ReadUnlocks(s);
+            w.ReadSeenGear(s);
+            w.ReadLoadouts(s);
+            w.ReadMilestones(s);
+            w.ReadTown(s);
+            w.ReadNightmare(s);
+            w.DemoOrigin = s.DemoOrigin;
             return w;
         }
 
@@ -426,19 +458,29 @@ namespace Lanternkeeper.Sim
             _combatRng = new SimRng(unchecked((ulong)seed * 0x9E3779B1UL + 17UL));
             _lootRng = new SimRng(unchecked((ulong)seed * 0x85EBCA77UL + 29UL));
             Hero = new Hero { Id = _nextId++, ClassId = string.IsNullOrEmpty(classId) ? "ashknight" : classId };
-            Hero.Ring = SkillBook.BuildRing(Hero.ClassId, 0, 1, null);
+            Hero.Preset = SkillBook.DefaultPreset(Hero.ClassId); // 11-24 F5: a new hero starts on a set whose order resonates
+            // The first ring holds only what the tree grants at Lv1, as every later RefreshRing builds it (with every
+            // skill allowed, 심판의 순환 opened on 방패 강타 and 붕괴 낙하 on 운석, then swapped at the first level). Read off a
+            // scratch hero: the real tree still grows at the first refresh.
+            var starters = new HashSet<string>();
+            var scratch = new Hero { ClassId = Hero.ClassId, Preset = Hero.Preset };
+            SkillTree.AutoAllocate(scratch, WantedSkills());
+            foreach (var id in scratch.TreeNodes) if (id.StartsWith("s:", StringComparison.Ordinal)) starters.Add(id.Substring(2));
+            Hero.Ring = SkillBook.BuildRing(Hero.ClassId, Hero.Preset, 1, null, starters);
             HeroStats.Recompute(Hero);
             Hero.Stats.Hp = Hero.Stats.MaxHp;
             GoToFloor(0);
+            SeedUnlocks(); // a new hero's first menus are open and not "new"
         }
 
         // ---------- floors ----------
 
         public void GoToFloor(int index)
         {
+            InTown = false; // the portal, a death, a rebirth or a debug jump: any new floor leaves the town
             FloorIndex = index;
             // 빠른 하강 (GDD §11.5): beaten acts are re-climbed with half the rooms.
-            Floor = FloorGenerator.Generate(unchecked(_seed * 1000 + index), IsActBossFloor ? 2 : FastDescent ? Math.Max(4, RoomsFor(FloorInZone) / 2) : RoomsFor(FloorInZone));
+            Floor = _run != null ? NightmareFloor(index) : FloorGenerator.Generate(unchecked(_seed * 1000 + index), IsActBossFloor ? 2 : FastDescent ? Math.Max(4, RoomsFor(FloorInZone) / 2) : RoomsFor(FloorInZone));
             if (FloorInZone == 0) Events.Add(new SimEvent { Type = SimEventType.ZoneEntered, Value = Zone, Depth = ActLoop });
             _rng = new SimRng(unchecked((ulong)_seed * 7919UL + (ulong)index));
             _enemies.Clear();
@@ -449,6 +491,7 @@ namespace Lanternkeeper.Sim
             _path.Clear();
             _exploreRoom = null;
             _descendAtTick = -1;
+            _floorEnteredAt = Time;
             var (sx, sy) = Floor.Rooms[0].Rect.Center;
             Hero.Pos = Hero.PrevPos = new Vec2(sx + 0.5f, sy + 0.5f);
             foreach (var room in Floor.Rooms) SpawnRoom(room);
@@ -481,7 +524,8 @@ namespace Lanternkeeper.Sim
         {
             var (hp, dmg) = GrowthAt(FloorIndex);
             float early = EarlyWeight(FloorIndex);
-            return (hp * (1f + ZoneWall * Math.Min(Zone, 2)) * (1f + (EarlyHpMul - 1f) * early), dmg * (1f + (EarlyDmgMul - 1f) * early));
+            var (loopHp, loopDmg) = LoopScaling(); // E3: the act VI loops hit harder (SimWorld.MonsterAI)
+            return (hp * (1f + ZoneWall * Math.Min(Zone, 2)) * (1f + (EarlyHpMul - 1f) * early) * loopHp, dmg * (1f + (EarlyDmgMul - 1f) * early) * loopDmg);
         }
 
         /// <summary>
@@ -534,8 +578,8 @@ namespace Lanternkeeper.Sim
                 {
                     // Act boss floor: 무덤 군주. Every other floor ends on a floor boss (a scaled-up 무덤파기 거구).
                     var boss = IsActBossFloor
-                        ? Spawn(ActNow.Boss, room, hpMul * 12f, dmgMul * 1.6f)
-                        : Spawn(ActNow.Elite, room, hpMul * 6f, dmgMul * 1.4f);
+                        ? Spawn(ActNow.Boss, room, hpMul * 12f, dmgMul * 1.6f * LoopBossBite)
+                        : Spawn(ActNow.Elite, room, hpMul * 6f, dmgMul * 1.4f * LoopBossBite);
                     boss.Boss = true;
                     boss.Pos = boss.PrevPos = CenterOf(room);
                     for (int i = 0; i < 8; i++) Spawn(ActNow.Ranks[ranks[0]], room, hpMul * PackHp, dmgMul * PackDmg);
@@ -556,7 +600,7 @@ namespace Lanternkeeper.Sim
                     for (int i = clumps; i < n; i++)
                         SpawnNear(ActNow.Ranks[ranks[_rng.Range(0, ranks.Length)]], room, centres[i % clumps], hpMul * PackHp, dmgMul * PackDmg);
                     // GDD §5.4 / §11.4: sometimes an elite leads the pack (×3 HP, two drops).
-                    if (_rng.Chance(0.3f))
+                    if (_rng.Chance(PackEliteChance))
                     {
                         var elite = Spawn(ActNow.Elite, room, hpMul * 3f, dmgMul * 1.3f);
                         elite.Elite = true;
@@ -632,11 +676,15 @@ namespace Lanternkeeper.Sim
         /// <summary>GDD §7.2 해금 페이싱: say what this level opened (skills, ring slots, glyphs, talents, ultimate).</summary>
         void AnnounceUnlocks(int level)
         {
-            void Say(string text) => Events.Add(new SimEvent { Type = SimEventType.Unlocked, Pos = Hero.Pos, SkillId = text });
-            foreach (var s in SkillBook.For(Hero.ClassId)) if (s.Unlock == level) Say("새 스킬 · " + s.Name);
-            if (SkillBook.SlotsAt(level) > SkillBook.SlotsAt(level - 1)) Say("스킬 칸 " + SkillBook.SlotsAt(level) + "개");
-            if (level == SkillBook.SigilLevel) Say("보조 문양 개방");
-            if (level == SkillBook.UltimateLevel) Say("궁극기 개방");
+            int slots = SkillBook.SlotsAt(level);
+            foreach (var u in UnlocksAt(level))
+            {
+                string text = u;
+                // Critique 15 #11: the new slot takes the preset's next skill, often not the one just learned — say which.
+                var placed = slots > SkillBook.SlotsAt(level - 1) && Hero.Ring?.Slots != null && slots - 1 < Hero.Ring.Slots.Length ? Hero.Ring.Slots[slots - 1] : null;
+                if (u == $"스킬 칸 {slots}개" && placed != null) text = $"스킬 칸 {slots}개 · {placed.Name} 배치";
+                Events.Add(new SimEvent { Type = SimEventType.Unlocked, Pos = Hero.Pos, SkillId = text });
+            }
         }
 
         public void ClearEnemies() { _enemies.Clear(); _spawnLater.Clear(); ResetSkillState(); }
@@ -681,9 +729,13 @@ namespace Lanternkeeper.Sim
                 Events.AddRange(carried);
             }
             else Events.Clear();
+            // 악몽 던전 (SimWorld.Nightmare): a dungeon world plays the party tick and nothing of the idle hunt's bookkeeping.
+            if (_run != null) { TickNightmare(); _eventsAtTickEnd = Events.Count; return; }
             TickBody();
             TickAchievements();
             TickLetters();
+            TickMilestones();
+            TickTownLog();
             _eventsAtTickEnd = Events.Count;
         }
 
@@ -691,6 +743,7 @@ namespace Lanternkeeper.Sim
         {
             TickCount++;
             Hero.PrevPos = Hero.Pos;
+            if (InTown) { TickTownBody(); return; } // 11-25: no hunt in the town, only the stroll
             if (_spawnLater.Count > 0) { _enemies.AddRange(_spawnLater); _spawnLater.Clear(); }
             foreach (var e in _enemies) e.PrevPos = e.Pos;
             TickIgnite();
@@ -710,6 +763,43 @@ namespace Lanternkeeper.Sim
             TickEvents();
             TickAugments();
             TrackEfficiency();
+            TickStuck();
+        }
+
+        /// <summary>
+        /// 11-25 물러나 키우기 (docs/design/1125_class_balance.md §7): a floor not cleared in this many minutes steps the
+        /// hero back one zone to farm, as the second death does. The oathknight never dies, so the death rule never fired:
+        /// it ground on the deepest floor it could barely kill (10–25 min a floor) and ended 20 h at Lv 43 against 51–54.
+        /// Other heroes clear a floor in under 6 min (a handful of 8–10 min floors in 20 h). 0 turns the rule off.
+        /// </summary>
+        public static float StuckFloorMinutes = 8f;
+        /// <summary>Held up a second time in the same zone: that zone stays closed until the hero has gained this many
+        /// levels, and the zone below is hunted round and round meanwhile (as 꼭대기 반복 does). Without it the hero was
+        /// back at the wall in 20 minutes and the rule gave the oathknight only +1.7 levels in 20 h; on the first time,
+        /// a ranged hero slow on one long floor lost hours to it.</summary>
+        public static int StuckHoldLevels = 3;
+        double _floorEnteredAt;
+        int _holdFrom = -1, _holdUntilLevel, _holdRebirths, _stuckZone = -1;
+
+        void TickStuck()
+        {
+            if (StuckFloorMinutes <= 0f || FloorLock || TopLoop || CodexFirst) return; // the player chose to stay
+            // The act VI loops are the climb for its own sake (a ceiling, their own pressure): stepping back there took
+            // the oathknight's 4 h best from floor 89 to 83 and a third of the ashknight's deaths.
+            if (ActLoop >= EnemyRoster.Acts.Length) return;
+            if (ZoneStartFloor > _stuckZone) _stuckZone = -1; // past the zone that held it up before
+            if (Time - _floorEnteredAt < StuckFloorMinutes * 60.0) return;
+            int back = Math.Max(ActLoop * ActLength, ZoneStartFloor - FloorsPerZone);
+            if (back >= FloorIndex) { _floorEnteredAt = Time; return; } // nowhere further back in this act
+            Events.Add(new SimEvent { Type = SimEventType.SteppedBack, Value = FloorIndex, Depth = back, Pos = Hero.Pos });
+            if (_stuckZone == ZoneStartFloor) // the second time: grow before coming back
+            {
+                _holdFrom = ZoneStartFloor;
+                _holdUntilLevel = Math.Min(LevelCap, Hero.Level + StuckHoldLevels);
+                _holdRebirths = Hero.Rebirths;
+            }
+            _stuckZone = ZoneStartFloor;
+            GoToFloor(back);
         }
 
         public const double RetreatWindowSeconds = 900.0;
@@ -738,7 +828,8 @@ namespace Lanternkeeper.Sim
             Events.Add(new SimEvent { Type = SimEventType.HeroDied, Pos = Hero.Pos, TargetId = Hero.Id, Value = back < zone ? 1 : 0 });
             Hero.Stats.Hp = Hero.Stats.MaxHp;
             Hero.Alive = true;
-            GoToFloor(back); // checkpoint: first floor of this zone (GDD §6.1), or the one before
+            // 11-25: once the town is open the hero wakes up there and goes down to the checkpoint from it.
+            if (!EnterTown(TownReason.Death, back)) GoToFloor(back); // checkpoint: first floor of this zone (GDD §6.1), or the one before
             return true;
         }
 
@@ -795,7 +886,15 @@ namespace Lanternkeeper.Sim
                     bool stay = FloorLock || (CodexFirst && !FloorCodexDone()); // 층 고정 / 도감 먼저: the same floor again
                     // 꼭대기 반복: the last floor of a zone (or the act boss) leads back to that zone's first floor.
                     bool loop = TopLoop && (IsActBossFloor || FloorInZone == FloorsPerZone - 1);
-                    GoToFloor(stay ? FloorIndex : loop ? ZoneStartFloor : FloorIndex + 1);
+                    int next = stay ? FloorIndex : loop ? ZoneStartFloor : FloorIndex + 1;
+                    // 물러나 키우기 (TickStuck): the zone that held the hero up stays closed until it has grown.
+                    if (_holdFrom >= 0 && next >= _holdFrom)
+                    {
+                        if (Hero.Level < _holdUntilLevel && Hero.Rebirths == _holdRebirths) next = ZoneStartFloor;
+                        else _holdFrom = -1;
+                    }
+                    // 11-25: an act boss on the way down sends the hero home first (the farming switches stay below).
+                    if (!(IsActBossFloor && next == FloorIndex + 1 && EnterTown(TownReason.ActBoss, next))) GoToFloor(next);
                 }
             }
         }
@@ -1112,6 +1211,8 @@ namespace Lanternkeeper.Sim
             if (!e.Aggro && dist <= AggroRadius && InSight(e.Pos, Hero.Pos)) Alert(e);
             if (Time < e.StunUntil) return;
             if (!e.Aggro) { Wander(e); return; }
+            if (MonsterAi && MobThink(e, dist)) return; // 11-25 E3: elite skills and enrage, pack tactics (SimWorld.MonsterAI)
+            if (BossRushing(e)) return; // 11-25: a boss's rush (SimWorld.Bosses) carries it
 
             var toHero = Hero.Pos - e.Pos;
             if (toHero.LengthSq > 1e-6f) e.Facing = toHero.Normalized;
@@ -1121,6 +1222,7 @@ namespace Lanternkeeper.Sim
                 if (Time >= e.AttackReadyAt)
                 {
                     e.AttackReadyAt = Time + 1.0 / e.Stats.AttackSpeed;
+                    if (Dodged()) return; // P2-25 회피
                     float shot = IncomingDamage(e.Stats.Damage);
                     Hero.Stats.Hp -= shot;
                     Events.Add(new SimEvent { Type = SimEventType.Shot, SourceId = e.Id, TargetId = Hero.Id, From = e.Pos, Pos = Hero.Pos, Value = shot });
@@ -1133,12 +1235,14 @@ namespace Lanternkeeper.Sim
             {
                 // Far off they run at the hero; close in they settle to their own pace for the swing.
                 float step = e.Stats.MoveSpeed * (dist > 2.5f ? ChargeMul : 1f) * Dt;
+                if (e.Boss && e.Def.ChaseHeroPct > 0f) step = BossChaseStep(e, step); // 11-25: bosses keep up (SimWorld.Bosses)
                 e.Pos = ChaseStep(e, step);
                 Separate(e);
             }
             else if (Time >= e.AttackReadyAt)
             {
                 e.AttackReadyAt = Time + 1.0 / e.Stats.AttackSpeed;
+                if (Dodged()) return; // P2-25 회피
                 float taken = IncomingDamage(e.Stats.Damage);
                 Hero.Stats.Hp -= taken;
                 Events.Add(new SimEvent { Type = SimEventType.Hit, SourceId = e.Id, TargetId = Hero.Id, Pos = Hero.Pos, Value = taken });
@@ -1276,6 +1380,7 @@ namespace Lanternkeeper.Sim
 
         void GainXp(int xp)
         {
+            if (_run != null) return; // 악몽 던전: kills give nothing mid-run; a clear pays its own reward (NightmareResult)
             // First minutes: the ring opens a slot at Lv2 and Lv4, so those levels come twice / one and a half times as fast.
             float early = Hero.Level <= 2 ? 2f : Hero.Level <= 4 ? 1.5f : 1f;
             int gained = (int)Math.Round(xp * (1f + Hero.Derived.XpPct) * early);
@@ -1330,14 +1435,29 @@ namespace Lanternkeeper.Sim
 
         Item DropItem(Vec2 pos, Rarity minRarity, Slot? slot, float extraMagicFind)
         {
+            // 악몽 던전: a follower's drop is the leader's; the leader adds the tier's magic find (SimWorld.Nightmare).
+            if (_run != null) { if (NightmareDrop(pos, minRarity, slot, extraMagicFind, out var given)) return given; extraMagicFind += NightmareMagicFind; }
             var rarity = ItemGen.RollRarity(_lootRng, Hero.IntegratedLevel, Hero.Derived.MagicFindPct + extraMagicFind);
             if (rarity < minRarity) rarity = minRarity;
-            if (!FirstLegendaryGiven && Hero.Level >= DropTable.LegendaryGuaranteeLevel && rarity < Rarity.Legendary) rarity = Rarity.Legendary;
+            int ilvl = AreaLevel;
+            // 11-25 ilvl fix (critique 5–8, 11: "Lv 14가 주운 전설이 아이템 레벨 1"): the promised first legendary is the hero's,
+            // not the monster's — it came at hero Lv 3 on the first floors, where the area is level 1, so every hero's first
+            // legendary read as junk. It rolls at the hero's level when that is higher.
+            if (!FirstLegendaryGiven && Hero.Level >= DropTable.LegendaryGuaranteeLevel && rarity < Rarity.Legendary)
+            {
+                rarity = Rarity.Legendary;
+                ilvl = Math.Max(ilvl, Hero.IntegratedLevel);
+            }
             if (rarity >= Rarity.Legendary) FirstLegendaryGiven = true;
+            if (rarity >= Rarity.Unique) FirstUniqueGiven = true;
 
-            var item = ItemGen.Roll(_lootRng, NextItemUid++, AreaLevel, rarity, slot, ItemGen.GreaterChance(AreaLevel), Hero.ClassId);
+            // 11-25 (1125_endgame_gear.md §3): in the 악몽 던전 the ★ chance follows the tier (4% → 25%) and a ★ line is ×3.5.
+            float greater = _run != null ? Nightmare.StarChance(_run.Tier, rarity) : ItemGen.GreaterChance(AreaLevel);
+            var item = ItemGen.Roll(_lootRng, NextItemUid++, ilvl, rarity, slot, greater, Hero.ClassId, nightmare: _run != null);
+            SeeGear(item); // 장비 도감: what drops lights up
             if (slot == null) _dropsTotal++; // a gamble is bought, not found: keep it out of the offline drop rate
             Events.Add(new SimEvent { Type = SimEventType.Drop, Pos = pos, Item = item, Value = (int)item.Rarity });
+            if (_run != null) { _run.Loot.Add(item); return item; } // kept for the end of the run (no auto-equip mid-dungeon)
 
             var keep = item;
             if (AutoEquip)

@@ -35,7 +35,18 @@ namespace Lanternkeeper.Sim
         /// <summary>Ring skill cooldowns shorter by this share (0..MaxCooldownCut).</summary>
         public float CooldownCut;
         public int Projectiles;
+        /// <summary>
+        /// 11-24 P2-25 lines, as fractions: more damage to elites/bosses, near (≤ <see cref="HeroStats.CloseRange"/>) or far
+        /// (≥ <see cref="HeroStats.FarRange"/>) targets, weakened (&lt; 35% life), marked, stunned/frozen targets; death
+        /// chain, damage over time, gauge fill, 대공명 and basic attack bonuses; life per kill (of max) and leech (of damage);
+        /// thorns (of attack, per blow taken); dodge; less damage taken below half life; attack speed for 2 s after a kill.
+        /// </summary>
+        public float EliteDamagePct, CloseDamagePct, FarDamagePct, ExecuteDamagePct, MarkedDamagePct, ControlDamagePct;
+        public float ChainDamagePct, DotDamagePct, GaugePct, GrandDamagePct, BasicDamagePct;
+        public float LifeOnKill, Leech, Thorns, Dodge, LowLifeReduction, KillSpeedPct;
         public readonly HashSet<string> Essences = new HashSet<string>();
+        /// <summary>11-25 유물: legendary powers a worn relic carries — combat works them ×1.5 (<see cref="Hero.EssMul"/>).</summary>
+        public readonly HashSet<string> RelicEssences = new HashSet<string>();
         /// <summary>Runewords formed in equipped items (GDD §8.7).</summary>
         public readonly HashSet<string> Runewords = new HashSet<string>();
 
@@ -125,13 +136,29 @@ namespace Lanternkeeper.Sim
         public static float MeleeGuardPct = 30f;
 
         /// <summary>
-        /// Ranged classes' power per level (a multiplier on base damage). After the auto-equip fix the melee classes, with
-        /// their guard and life on hit, ran about 2.5–3× the ranged ones' damage at 60 h (희승: 원거리를 올리기).
+        /// Ranged classes' power per level up to the level cap (a multiplier on base damage): 별점술사 this, 바람사냥꾼
+        /// <see cref="WindhunterPowerPerLevel"/>. After the auto-equip fix the melee classes, with their guard and life on
+        /// hit, ran about 2.5–3× the ranged ones' damage at 60 h (희승: 원거리를 올리기).
+        /// 11-25 class balance (docs/design/1125_class_balance.md): 0.02 for both made the bow and the staff clear nightmare
+        /// tier 1 in 115 / 165 s against the knights' 312 / 558 s (and die first at tier 10), so 0.02 → 0.010 / 0.006.
         /// </summary>
-        public static float RangedPowerPerLevel = 0.02f;
+        public static float RangedPowerPerLevel = 0.01f, WindhunterPowerPerLevel = 0.006f;
+
+        /// <summary>
+        /// 11-25 class balance: the 40 ember levels past the level cap (integrated 61–100) make up each class's weak side.
+        /// 잿불기사 gains power (it cleared tier 1 slowest, 558 s, and not one tier 10 in 40), the bow and the staff gain life
+        /// (they died in 30 / 32 of 40 tier 10 runs). 서약기사 gains neither: it never falls, so its tier 10 is a race
+        /// against the clock it already wins just under half the time. The campaign (levels 1–60) is left as it was.
+        /// </summary>
+        public static float AshEmberPowerPerLevel = 0.025f, RangedEmberHpPerLevel = 0.03f;
+
+        static float PowerPerLevel(string classId) =>
+            classId == "windhunter" ? WindhunterPowerPerLevel : classId == "starseer" ? RangedPowerPerLevel : 0f;
 
         public const int MaxProjectiles = 8;
         public const float MaxCooldownCut = 0.4f;
+        /// <summary>P2-25 caps (gear sums, in %) and the reach of 가까운 / 먼 적 (tiles from the hero).</summary>
+        public const float MaxDodge = 30f, MaxLowLifeReduction = 50f, CloseRange = 2.5f, FarRange = 4f;
 
         static void Calc(Equipment eq, int level, int overrideSpot, Item overrideItem, Stats s, Derived d, string classId, int wick)
         {
@@ -147,14 +174,17 @@ namespace Lanternkeeper.Sim
                 return v;
             }
 
-            s.MaxHp = BaseHp + HpPerLevel * (level - 1) + Sum(Stat.MaxHp);
+            s.MaxHp = (BaseHp + HpPerLevel * (level - 1) + Sum(Stat.MaxHp)) * (1f + Sum(Stat.MaxHpPct) / 100f);
             s.Damage = BaseDamage + DamagePerLevel * (level - 1) + Sum(Stat.FlatDamage);
             // 희승 (Diablo): warriors sweep through on speed, casters and archers clear with ever-wider areas.
             bool melee = IsMeleeClass(classId);
             int lv = Math.Max(0, level - 1);
             s.AttackSpeed = BaseAttackSpeed * (1f + Sum(Stat.AttackSpeedPct) / 100f + (melee ? 0.006f * lv : 0f) + 0.002f * wick);
-            // Ranged heroes' spells and shots hit harder with each level, as melee swings faster (a separate multiplier).
-            if (!melee) s.Damage *= 1f + RangedPowerPerLevel * lv;
+            // Ranged heroes' spells and shots hit harder with each level, as melee swings faster (a separate multiplier);
+            // past the cap the ember levels go to each class's weak side instead (AshEmberPowerPerLevel).
+            int lc = Math.Min(lv, SimWorld.LevelCap - 1), le = lv - lc;
+            s.Damage *= 1f + PowerPerLevel(classId) * lc + (classId == "ashknight" ? AshEmberPowerPerLevel * le : 0f);
+            if (!melee) s.MaxHp *= 1f + RangedEmberHpPerLevel * le;
             s.MoveSpeed = BaseMoveSpeed * (1f + Sum(Stat.MoveSpeedPct) / 100f + (melee ? 0.004f * lv : 0.0015f * lv) + 0.001f * wick);
             d.AreaPct = Sum(Stat.AreaPct) / 100f + (melee ? 0.003f * lv : 0.008f * lv) + 0.005f * wick;
             d.RangePct = Sum(Stat.RangePct) / 100f + (melee ? 0f : 0.005f * lv);
@@ -175,13 +205,36 @@ namespace Lanternkeeper.Sim
             d.XpPct = Sum(Stat.XpPct) / 100f;
             d.MagicFindPct = Sum(Stat.MagicFindPct);
             d.ChainRadiusPct = Sum(Stat.ChainRadiusPct) / 100f;
+            d.EliteDamagePct = Sum(Stat.EliteDamagePct) / 100f;
+            d.CloseDamagePct = Sum(Stat.CloseDamagePct) / 100f;
+            d.FarDamagePct = Sum(Stat.FarDamagePct) / 100f;
+            d.ExecuteDamagePct = Sum(Stat.ExecuteDamagePct) / 100f;
+            d.MarkedDamagePct = Sum(Stat.MarkedDamagePct) / 100f;
+            d.ControlDamagePct = Sum(Stat.ControlDamagePct) / 100f;
+            d.ChainDamagePct = Sum(Stat.ChainDamagePct) / 100f;
+            d.DotDamagePct = Sum(Stat.DotDamagePct) / 100f;
+            d.GaugePct = Sum(Stat.GaugePct) / 100f;
+            d.GrandDamagePct = Sum(Stat.GrandDamagePct) / 100f;
+            d.BasicDamagePct = Sum(Stat.BasicDamagePct) / 100f;
+            d.LifeOnKill = Sum(Stat.LifeOnKillPct) / 100f;
+            d.Leech = Sum(Stat.LeechPct) / 100f;
+            d.Thorns = Sum(Stat.ThornsPct) / 100f;
+            d.Dodge = Math.Min(MaxDodge, Sum(Stat.DodgePct)) / 100f;
+            d.LowLifeReduction = Math.Min(MaxLowLifeReduction, Sum(Stat.LowLifeReductionPct)) / 100f;
+            d.KillSpeedPct = Sum(Stat.KillSpeedPct) / 100f;
             d.Essences.Clear();
+            d.RelicEssences.Clear();
             d.Runewords.Clear();
             for (int i = 0; i < eq.Spots.Length; i++)
             {
                 var it = i == overrideSpot ? overrideItem : eq.Spots[i];
                 if (it != null && it.ReqLevel > level) continue;
-                if (it != null && !string.IsNullOrEmpty(it.EssenceId)) d.Essences.Add(it.EssenceId);
+                if (it != null && !string.IsNullOrEmpty(it.EssenceId))
+                {
+                    d.Essences.Add(it.EssenceId);
+                    if (it.Rarity == Rarity.Relic) d.RelicEssences.Add(it.EssenceId);
+                }
+                if (it != null && !string.IsNullOrEmpty(it.MythicEssenceId)) d.Essences.Add(it.MythicEssenceId); // 신화 효과
                 var rw = it?.Runeword;
                 if (rw != null) d.Runewords.Add(rw.Id);
             }
@@ -197,13 +250,18 @@ namespace Lanternkeeper.Sim
             float crit = 1f + d.CritChance * (d.CritMult - 1f);
             // Area and extra copies clear packs: worth a share of a damage bonus when comparing gear.
             float clear = 1f + d.AreaPct * 0.5f + d.Projectiles * 0.25f + d.RangePct * 0.15f + d.CooldownCut * 0.5f;
-            return s.Damage * (1f + d.DamagePct + elem + d.ResonancePct * 0.25f) * crit * s.AttackSpeed * clear;
+            // P2-25 conditional lines: worth about the damage they added per point in the A/B runs (1124_affix_pool.md).
+            float cond = d.EliteDamagePct * 0.1f + d.CloseDamagePct * 0.3f + d.FarDamagePct * 0.15f + d.ExecuteDamagePct * 0.1f
+                + d.MarkedDamagePct * 0.2f + d.ControlDamagePct * 0.1f + d.ChainDamagePct * 0.3f + d.DotDamagePct * 0.1f
+                + d.GaugePct * 0.02f + d.GrandDamagePct * 0.02f + d.BasicDamagePct * 0.05f + d.Thorns * 0.05f;
+            return s.Damage * (1f + d.DamagePct + elem + d.ResonancePct * 0.25f + cond) * crit * s.AttackSpeed * (1f + d.KillSpeedPct * 0.1f) * clear;
         }
 
-        /// <summary>Effective HP: more health, less damage taken, some regen.</summary>
+        /// <summary>Effective HP: more health, less damage taken (also by dodging, and below half life), some regen and life back.</summary>
         public static float Ehp(Hero h) => Ehp(h.Stats, h.Derived);
 
-        static float Ehp(Stats s, Derived d) => s.MaxHp / (1f - d.DamageReduction) * (1f + d.RegenPctPerSec * 10f);
+        static float Ehp(Stats s, Derived d) => s.MaxHp / (1f - d.DamageReduction) / (1f - d.Dodge) / (1f - d.LowLifeReduction * 0.5f)
+            * (1f + d.RegenPctPerSec * 10f + d.LifeOnKill * 7f + d.Leech * 5f);
 
         // Scratch objects for what-if comparisons (Sim is single-threaded).
         static readonly Stats ScratchStats = new Stats();
@@ -265,6 +323,7 @@ namespace Lanternkeeper.Sim
                 var u = ItemData.Unique(item.UniqueId);
                 if (u != null) return u.Fits(classId);
             }
+            if (item.Rarity == Rarity.Mythic && ItemData.Mythic(item.MythicId) is MythicDef m) return m.Fits(classId);
             var b = ItemData.Base(item.BaseId);
             return b == null || b.Fits(classId);
         }

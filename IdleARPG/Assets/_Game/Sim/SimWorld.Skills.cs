@@ -56,7 +56,7 @@ namespace Lanternkeeper.Sim
             public int Slot, HopBonus;
             public float ResBonus, GaugeBonus, Leech, Ripple;
             public bool Direct;
-            /// <summary>Damage already carrying ignition/stance/medal scaling (splashes cut from a scaled hit).</summary>
+            /// <summary>Damage already carrying ignition/medal scaling (splashes cut from a scaled hit).</summary>
             public bool Prescaled;
             public Vec2 From;
             public Resonance Res;
@@ -95,7 +95,7 @@ namespace Lanternkeeper.Sim
         {
             var old = Hero.Ring;
             // 기억의 나무 first: what it holds decides which skills the ring may use, the talent points and the evolutions.
-            if (Hero.TreeAuto) SkillTree.AutoAllocate(Hero, WantedSkills());
+            if (Hero.TreeAuto) SkillTree.AutoAllocate(Hero, WantedSkills(), TreeAutoLog);
             else SkillTree.TrimToPoints(Hero);
             var fresh = SkillTree.Apply(Hero);
             var unlocked = new HashSet<string>();
@@ -116,6 +116,10 @@ namespace Lanternkeeper.Sim
                 if (from?.EvolveTo != null) Events.Add(new SimEvent { Type = SimEventType.Evolved, SourceId = Hero.Id, Pos = Hero.Pos, SkillId = from.EvolveTo });
             }
         }
+
+        /// <summary>UX plan B6 ①: 자동 분배's latest picks (node ids, oldest first, at most <see cref="SkillTree.AutoLogCap"/>).
+        /// Kept for this session only (not saved, not hashed): after a load it fills again from the next point.</summary>
+        public readonly List<string> TreeAutoLog = new List<string>();
 
         /// <summary>What 자동 분배 grows toward: the ring in use (the player's own, or the preset's ring then its
         /// priority list) and its ultimate.</summary>
@@ -202,6 +206,38 @@ namespace Lanternkeeper.Sim
             RefreshRing();
         }
 
+        // Gap audit P0-3 (F5): the ring before the panel's last 추천 배치 pick, so it can be put back. Session only (not
+        // saved, not hashed); a pick that changes nothing keeps no copy.
+        bool _undoCustom;
+        int _undoPreset = -1;
+        readonly string[] _undoSkills = new string[4];
+        readonly Sigil[] _undoSigils = new Sigil[4];
+
+        public bool CanUndoPreset => _undoPreset >= 0;
+
+        /// <summary>The 추천 배치 tab's pick: remembers the ring in use, then <see cref="SetPreset"/>.</summary>
+        public void ChoosePreset(int index)
+        {
+            if (!Hero.UseCustomRing && Hero.Preset == index) return;
+            _undoCustom = Hero.UseCustomRing;
+            _undoPreset = Hero.Preset;
+            Array.Copy(Hero.CustomSkills, _undoSkills, 4);
+            Array.Copy(Hero.CustomSigils, _undoSigils, 4);
+            SetPreset(index);
+        }
+
+        /// <summary>Puts back the ring <see cref="ChoosePreset"/> replaced (the player's own arrangement included).</summary>
+        public void UndoPreset()
+        {
+            if (!CanUndoPreset) return;
+            Hero.Preset = _undoPreset;
+            Hero.UseCustomRing = _undoCustom;
+            Array.Copy(_undoSkills, Hero.CustomSkills, 4);
+            Array.Copy(_undoSigils, Hero.CustomSigils, 4);
+            _undoPreset = -1;
+            RefreshRing();
+        }
+
         /// <summary>How close the hero walks before casting what comes next.</summary>
         float CastReach() => CastReach(Hero.Ring.NextReady(Time));
 
@@ -283,7 +319,8 @@ namespace Lanternkeeper.Sim
                 if (mods.Rewind && slot != 0) Hero.Ring.Reduce(0, 1.0);
             }
             double speed = Hero.Stats.AttackSpeed * (Time < Hero.StormEyeUntil ? 1.5 : 1.0) * (Time < Hero.HuntTimeUntil ? 2.0 : 1.0)
-                * (Time < Hero.BlessUntil || Time < Hero.EternalUntil ? 1.4 : 1.0);
+                * (Time < Hero.BlessUntil || Time < Hero.EternalUntil ? 1.4 : 1.0)
+                * (Time < _killSpeedUntil ? 1.0 + Hero.Derived.KillSpeedPct : 1.0); // P2-25 처치 후 공격 속도
             Hero.AttackReadyAt = Time + 1.0 / speed;
             _castLock = Time + Math.Min(0.3, 0.6 / speed); // hold still while the shot leaves
             var toTarget = target.Pos - Hero.Pos;
@@ -300,10 +337,11 @@ namespace Lanternkeeper.Sim
             int level = SkillLevelOf(skill);
             float radius = skill.Radius * mods.RadiusMul * (scorch ? 1.3f : 1f)
                 * (skill.Ranged && skill.Shape == SkillShape.Single ? 1f : (1f + Hero.Derived.AreaPct) * SkillBook.LevelArea(level));
-            if (skill.BaseId == "ember_whirl" && Hero.Has("wide_whirl")) radius *= 1.4f;
+            if (skill.BaseId == "ember_whirl" && Hero.Has("wide_whirl")) radius *= Hero.OnRelic("wide_whirl") ? 1.6f : 1.4f; // 유물: +60%
             var c = new Cast
             {
-                Skill = skill, Mods = mods, Elem = elem, Power = skill.Power * (scorch ? scorchMul : 1f) * SkillBook.LevelPower(level) * (1f + Augments.PowerFor(Hero, skill.BaseId)), Radius = radius,
+                Skill = skill, Mods = mods, Elem = elem, Power = skill.Power * (scorch ? scorchMul : 1f) * SkillBook.LevelPower(level) * (1f + Augments.PowerFor(Hero, skill.BaseId))
+                    * (slot == -1 ? 1f + Hero.Derived.BasicDamagePct : 1f), Radius = radius, // P2-25 기본 공격 피해
                 Slot = slot, Scorch = scorch, Target = target,
                 Ctx = new HitCtx { Slot = slot, ResBonus = mods.ResBonus, GaugeBonus = mods.GaugeBonus, Leech = mods.Leech, Ripple = mods.Ripple, HopBonus = mods.HopBonus, Direct = true, SkillId = skill.Id },
             };
@@ -396,7 +434,7 @@ namespace Lanternkeeper.Sim
                         break;
                     }
                     for (int h = 0; h < s.Hits; h++) Strike(c, c.Target, 1f);
-                    if (s.BaseId == "ember_slash" && Hero.Has("ember_echo")) Strike(c, c.Target, 1f);
+                    if (s.BaseId == "ember_slash" && Hero.Has("ember_echo")) Strike(c, c.Target, P("ember_echo", 1f));
                     PowerSingle(c);
                     // 휩쓸기 (희승: 워리어 계열은 다 휩쓸고 다닌다): a melee class's basic swing also cuts what stands
                     // around its target at 40%, the arc widening with skill area.
@@ -736,10 +774,11 @@ namespace Lanternkeeper.Sim
             var d = Hero.Derived;
             bool crit = _combatRng.NextFloat() < d.CritChance + (Time < Hero.BlessUntil || Time < Hero.EternalUntil ? 0.2f : 0f); // 별의 축복: +20% crit
             float a = mods.PowerMul;
-            float b = 1f;
-            float cAdd = 0f;
+            float b = MythicDamageMul(); // 11-25 신화 효과 (SimWorld.Mythic; 1 without one)
+            float cAdd = 0f, cond = 0f;
             if (target != null)
             {
+                cond = ConditionalDamagePct(target);
                 if (mods.Execute && target.Stats.Hp < target.Stats.MaxHp * 0.3f) cAdd += 0.6f;
                 if (Talents.Has(Hero, Talents.Offense, 1) && target.Stats.Hp > target.Stats.MaxHp * 0.5f) cAdd += 0.25f; // 학살자
                 if (mods.Throng)
@@ -750,7 +789,25 @@ namespace Lanternkeeper.Sim
                 }
             }
             float critMult = d.CritMult + (Time < Hero.AugCritUntil ? Hero.AugCritBonus : 0f); // 증강: crit damage after its skill
-            return Damage.Compute(Hero.Stats.Damage * power, d.DamagePct + d.ElementPct(elem) + Hero.AugElem[(int)elem] + ShrineDamagePct, a * b * (1f + cAdd), crit, critMult, 0f, 0f);
+            return Damage.Compute(Hero.Stats.Damage * power, d.DamagePct + d.ElementPct(elem) + Hero.AugElem[(int)elem] + ShrineDamagePct + cond, a * b * (1f + cAdd), crit, critMult, 0f, 0f);
+        }
+
+        /// <summary>
+        /// 11-24 P2-25 gear lines that depend on the target, added to the damage % bucket: elites and bosses, near or far,
+        /// weakened (under 35% life), marked, stunned or frozen.
+        /// </summary>
+        float ConditionalDamagePct(Enemy target)
+        {
+            var d = Hero.Derived;
+            float pct = 0f;
+            if (target.Elite || target.Boss || target.Champion) pct += d.EliteDamagePct;
+            float distSq = Vec2.DistSq(Hero.Pos, target.Pos);
+            if (distSq <= HeroStats.CloseRange * HeroStats.CloseRange) pct += d.CloseDamagePct;
+            else if (distSq >= HeroStats.FarRange * HeroStats.FarRange) pct += d.FarDamagePct;
+            if (target.Stats.Hp < target.Stats.MaxHp * 0.35f) pct += d.ExecuteDamagePct;
+            if (target.Mark != Element.None) pct += d.MarkedDamagePct;
+            if (Time < target.StunUntil || Time < target.FreezeUntil) pct += d.ControlDamagePct;
+            return pct;
         }
 
         float RollHeroDamage(SkillDef skill) => RollHeroDamage(skill.Power, skill.Elem, SkillMods.Neutral, null);
@@ -999,7 +1056,8 @@ namespace Lanternkeeper.Sim
         void AddGround(Vec2 pos, float radius, float power, Element elem, float seconds, float heal = 0f, float stun = 0f,
             bool ignite = false, float pull = 0f, float endPower = 0f, string fx = null)
         {
-            _grounds.Add(new Ground { Pos = pos, Radius = radius, Power = power, Elem = elem, Heal = heal, Stun = stun, Ignite = ignite, Pull = pull, EndPower = endPower, Fx = fx,
+            // P2-25 지속 피해 raises every ground's damage.
+            _grounds.Add(new Ground { Pos = pos, Radius = radius, Power = power * (1f + Hero.Derived.DotDamagePct), Elem = elem, Heal = heal, Stun = stun, Ignite = ignite, Pull = pull, EndPower = endPower, Fx = fx,
                 UntilTick = TickCount + (int)Math.Round(seconds / Dt) });
             Events.Add(new SimEvent { Type = SimEventType.Ground, Pos = pos, Elem = elem, Value = radius, Depth = (int)Math.Round(seconds / Dt), SkillId = fx });
         }
@@ -1015,7 +1073,9 @@ namespace Lanternkeeper.Sim
         /// </summary>
         float IncomingDamage(float raw)
         {
-            float d = raw * (1f - Hero.Derived.DamageReduction) * StanceTakenMul;
+            float d = raw * (1f - Hero.Derived.DamageReduction);
+            if (Hero.Stats.Hp < Hero.Stats.MaxHp * 0.5f) d *= 1f - Hero.Derived.LowLifeReduction; // P2-25 버티기
+            d *= MythicTakenMul(); // 11-25 신화 효과 (1 without one)
             if (Time < Hero.GuardUntil) d *= 0.7f;
             if (Time < Hero.SanctuaryUntil) d *= 0.4f;
             if (Time < Hero.MartyrUntil && Hero.MartyrPct > 0f)
@@ -1047,11 +1107,18 @@ namespace Lanternkeeper.Sim
             return d;
         }
 
+        /// <summary>
+        /// P2-25 회피: an enemy's attack misses outright. Rolls only when gear gives dodge, so a hero without it keeps the
+        /// same combat stream.
+        /// </summary>
+        bool Dodged() => Hero.Derived.Dodge > 0f && _combatRng.NextFloat() < Hero.Derived.Dodge;
+
         void FireHeroBlast(Vec2 at, float radius, float power, Element elem, string fx) =>
             FireBlast(new Blast { AtTick = TickCount, Pos = at, Radius = radius, Power = power, Elem = elem, Slot = -1, Mods = SkillMods.Neutral, Fx = fx });
 
         void OnHeroHit(Enemy attacker, float taken)
         {
+            BossHurtHero(attacker);
             Hero.Heat = Math.Min(HeatMax, Hero.Heat + (IsOathknight ? 8f : 6f));
             PowerHeroHit();
             // 은총의 메아리: each blow taken while armed answers with a holy burst.
@@ -1066,6 +1133,9 @@ namespace Lanternkeeper.Sim
                 Hero.NextSanctuaryPulse = Time + 0.3;
                 FireHeroBlast(Hero.Pos, 2f, Hero.SanctuaryPower, Element.Shock, "grace_echo_burst");
             }
+            // P2-25 반격: every blow taken answers the attacker with a share of the hero's attack (no element, no mark).
+            if (Hero.Derived.Thorns > 0f && attacker != null && attacker.Alive)
+                ApplyHit(attacker, Hero.Stats.Damage * Hero.Derived.Thorns * (1f + Hero.Derived.DamagePct), Element.None, false, 0, 0, HitCtx.None);
             if (Time >= Hero.ThornUntil) return;
             float dmg = Math.Max(taken * 0.6f, Hero.Stats.Damage * 0.6f) * (1f + Hero.Derived.DamagePct);
             if (Hero.ThornRadius > 0f)
@@ -1081,8 +1151,8 @@ namespace Lanternkeeper.Sim
         public void ApplyHit(Enemy e, float dmg, Element elem, bool fromChain, int cascade, int depth, HitCtx ctx)
         {
             if (!e.Alive) return;
-            // 등불 점화 and 태세 scale everything the hero deals — skills, resonances, chains — so they live here.
-            if (!ctx.Prescaled) dmg *= (Time < Hero.IgniteUntil ? 1f + IgniteDamage : 1f) * StanceDamageMul * MedalDamageMul(e);
+            // 등불 점화 scales everything the hero deals — skills, resonances, chains — so it lives here.
+            if (!ctx.Prescaled) dmg *= (Time < Hero.IgniteUntil ? 1f + IgniteDamage : 1f) * MedalDamageMul(e);
             e.Aggro = true;
             if (elem != Element.None) e.LastHitElem = elem;
             dmg *= FrostOnFrozen(e, elem);
@@ -1125,7 +1195,7 @@ namespace Lanternkeeper.Sim
                         }
                         case Resonance.Plague:
                         {
-                            float total = dmg * 0.6f * k;
+                            float total = dmg * 0.6f * k * (1f + Hero.Derived.DotDamagePct); // P2-25 지속 피해
                             foreach (var o in InRadius(e.Pos, (tier >= 3 ? 3f : 2f) + (Hero.Derived.Runewords.Contains("rw_plaguebreath") ? 1f : 0f)))
                             {
                                 if (o != e) o.Mark = Element.Rot;
@@ -1165,7 +1235,8 @@ namespace Lanternkeeper.Sim
                     Events.Add(new SimEvent { Type = SimEventType.Resonance, TargetId = e.Id, Pos = e.Pos, Res = res, Elem = elem, Value = extra, FromChain = fromChain });
                     // Essence "shatter_chain": a shatter blows up on the spot like a death-chain link.
                     if (res == Resonance.Shatter && Hero.Has("shatter_chain"))
-                        QueuePop(e.Pos, Element.Ember, LiveChainPower, 0, 0);
+                        QueuePop(e.Pos, Element.Ember, P("shatter_chain", LiveChainPower), 0, 0);
+                    PowerResonance(e, res, elem); // 고유·전설 효과 (answered next tick)
                 }
                 if (res != Resonance.Stack) e.Stacks = 0;
                 // A forward resonance consumes the mark; a spark or a fresh hit leaves the new element's mark.
@@ -1189,7 +1260,8 @@ namespace Lanternkeeper.Sim
                 Events.Add(new SimEvent { Type = SimEventType.Hit, SourceId = Hero.Id, TargetId = e.Id, Pos = e.Pos, From = ctx.From, Res = ctx.Res, Value = 0f, Elem = elem, FromChain = fromChain, Depth = depth, SkillId = ctx.SkillId });
                 return;
             }
-            if (ctx.Leech > 0f) Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + dmg * ctx.Leech);
+            float leech = ctx.Leech + (ctx.Direct ? Hero.Derived.Leech : 0f); // P2-25 흡혈: direct blows only
+            if (leech > 0f) Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + dmg * leech);
             if (ctx.Direct) HealOnMeleeHit();
             e.Stats.Hp -= dmg;
             if (!fromChain && e.Stats.Hp > 0f) ElementStatus(e, dmg, elem);
@@ -1219,7 +1291,7 @@ namespace Lanternkeeper.Sim
         void AddGauge(float amount, bool force = false)
         {
             if (_inGrand && !force) return;
-            Hero.Gauge = Math.Min(GaugeMax * 1.5f, Hero.Gauge + amount * (force ? 1f : Hero.GaugeRate * (Hero.Has("kings_echo") ? 1.25f : 1f)));
+            Hero.Gauge = Math.Min(GaugeMax * 1.5f, Hero.Gauge + amount * (force ? 1f : Hero.GaugeRate * (Hero.Has("kings_echo") ? 1.25f : 1f) * (1f + Hero.Derived.GaugePct)));
         }
 
         /// <summary>
@@ -1228,6 +1300,9 @@ namespace Lanternkeeper.Sim
         /// </summary>
         public const float MeleeLifeOnHit = 0.004f, MeleeLifeOnHitPerSecond = 0.03f;
         double _lifeOnHitTime = -1;
+        /// <summary>P2-25 처치 후 공격 속도: lasts this long after each kill.</summary>
+        public const double KillSpeedSeconds = 2.0;
+        double _killSpeedUntil = -1;
         float _lifeOnHitLeft;
 
         void HealOnMeleeHit()
@@ -1253,7 +1328,7 @@ namespace Lanternkeeper.Sim
             {
                 e.Mark = mark;
                 e.MarkSlot = -1;
-                ApplyHit(e, RollHeroDamage(2f, hit, SkillMods.Neutral, e), hit, false, 0, 0, HitCtx.None);
+                ApplyHit(e, RollHeroDamage(2f * (1f + Hero.Derived.GrandDamagePct), hit, SkillMods.Neutral, e), hit, false, 0, 0, HitCtx.None);
             }
             // 이중 대공명: the wave rolls on to the next element at 60%.
             if (Talents.Has(Hero, Talents.Synergy, 2))
@@ -1264,7 +1339,7 @@ namespace Lanternkeeper.Sim
                 {
                     e.Mark = hit;
                     e.MarkSlot = -1;
-                    ApplyHit(e, RollHeroDamage(1.2f, hit2, SkillMods.Neutral, e), hit2, false, 0, 0, HitCtx.None);
+                    ApplyHit(e, RollHeroDamage(1.2f * (1f + Hero.Derived.GrandDamagePct), hit2, SkillMods.Neutral, e), hit2, false, 0, 0, HitCtx.None);
                 }
             }
             PowerGrand(mark); // 죽은 왕의 인장
@@ -1296,7 +1371,9 @@ namespace Lanternkeeper.Sim
             else if (e.Boss && IsActBossFloor)
             {
                 // The act boss is the farming highlight: a shower of eight, one legendary for sure and two rare or better.
-                for (int i = 0; i < DropTable.ActBossDrops; i++) DropItem(e.Pos, i == 0 ? Rarity.Legendary : i <= 2 ? Rarity.Rare : Rarity.Common);
+                // GDD §8.1·§11.4: from act II on, the first act boss kill without a unique yet makes that legendary a unique.
+                bool firstUnique = !FirstUniqueGiven && ActLoop >= 1;
+                for (int i = 0; i < DropTable.ActBossDrops; i++) DropItem(e.Pos, i == 0 ? (firstUnique ? Rarity.Unique : Rarity.Legendary) : i <= 2 ? Rarity.Rare : Rarity.Common);
             }
             else if (e.Boss) for (int i = 0; i < DropTable.BossDrops; i++) DropItem(e.Pos, Rarity.Common);
             else if (e.Elite) for (int i = 0; i < DropTable.EliteDrops; i++) DropItem(e.Pos, Rarity.Common);
@@ -1307,9 +1384,13 @@ namespace Lanternkeeper.Sim
             if (Hero.Derived.Runewords.Contains("rw_bloodpact")) Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + Hero.Stats.MaxHp * 0.005f); // 룬어 피의 계약
             if (Talents.Has(Hero, Talents.Defense, 1)) Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + Hero.Stats.MaxHp * 0.01f); // 피의 맹세
             if (e.Mark != Element.None && Hero.Has("ash_feast"))
-                Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + Hero.Stats.MaxHp * 0.02f);
+                Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + Hero.Stats.MaxHp * P("ash_feast", 0.02f));
+            // P2-25 처치 시 생명력 회복 / 처치 후 공격 속도.
+            if (Hero.Derived.LifeOnKill > 0f) Hero.Stats.Hp = Math.Min(Hero.Stats.MaxHp, Hero.Stats.Hp + Hero.Stats.MaxHp * Hero.Derived.LifeOnKill);
+            if (Hero.Derived.KillSpeedPct > 0f) _killSpeedUntil = Time + KillSpeedSeconds;
             PowerKill(e);
 
+            if (e.Hollow) return; // 11-25 E3: a called shade pops no chain (SimWorld.MonsterAI)
             if (e.Mark == Element.None) return;
             // 재의 메아리: the spot erupts again a moment later and restarts the chain.
             if (Hero.CinderCharges > 0 && Hero.CinderSkill != null)
@@ -1386,6 +1467,7 @@ namespace Lanternkeeper.Sim
             if (item == null || r == Rune.None || Bag.RuneCounts[(int)r] <= 0 || item.RuneSlots.Count >= item.Sockets) return false;
             Bag.RuneCounts[(int)r]--;
             item.RuneSlots.Add((int)r);
+            item.NoAutoSocket = false; // P2-27: a rune by hand ends the altar's "leave it empty"
             if (item.Runeword != null)
             {
                 Hero.RunewordsFound.Add(item.Runeword.Id);
@@ -1399,18 +1481,18 @@ namespace Lanternkeeper.Sim
 
         int EffectiveChainCapWith(int hopBonus)
         {
-            int bonus = (Hero.Has("long_chain") ? 2 : 0) + (Hero.Derived.Runewords.Contains("rw_lanternkeeper") ? 1 : 0) + hopBonus + (Time < Hero.UndyingUntil ? 3 : 0) + (Talents.Has(Hero, Talents.Synergy, 1) ? 1 : 0); // 긴 사슬
+            int bonus = (Hero.Has("long_chain") ? (Hero.OnRelic("long_chain") ? 3 : 2) : 0) + (Hero.Derived.Runewords.Contains("rw_lanternkeeper") ? 1 : 0) + hopBonus + (Time < Hero.UndyingUntil ? 3 : 0) + (Talents.Has(Hero, Talents.Synergy, 1) ? 1 : 0); // 긴 사슬 (유물: 3)
             return ChainCap + Math.Min(ChainBonusCap, bonus);
         }
 
         /// <summary>A pop is sized by the victim (half its max life) so a pack of equals can carry the chain (PoE detonate-dead idea).</summary>
-        float ChainPower(Enemy e) => Math.Max(Hero.Stats.Damage * 1.2f, e.Stats.MaxHp * 0.5f) * (1f + Hero.Derived.DamagePct);
+        float ChainPower(Enemy e) => Math.Max(Hero.Stats.Damage * 1.2f, e.Stats.MaxHp * 0.5f) * (1f + Hero.Derived.DamagePct + Hero.Derived.ChainDamagePct);
 
         /// <summary>
         /// A chain started on an enemy that is still alive (전격 덫, 파쇄 연쇄, 녹은 심장): the hero's strength only. Reading the
         /// victim's max life there let a boss's own pops take a quarter of its life each.
         /// </summary>
-        float LiveChainPower => Hero.Stats.Damage * 1.2f * (1f + Hero.Derived.DamagePct);
+        float LiveChainPower => Hero.Stats.Damage * 1.2f * (1f + Hero.Derived.DamagePct + Hero.Derived.ChainDamagePct); // P2-25 사망 연쇄 피해
 
         void QueuePop(Vec2 pos, Element mark, float power, int depth, int cascade, int originId = 0, int hopBonus = 0, float ripple = 0f)
         {
@@ -1444,7 +1526,7 @@ namespace Lanternkeeper.Sim
                 float r2 = radius * radius;
                 Events.Add(new SimEvent { Type = SimEventType.ChainPop, Pos = pop.Pos, Elem = pop.Mark, Depth = pop.Depth, Value = radius });
                 AddGauge(0.2f);
-                PowerChainPop(pop.Pos);
+                PowerChainPop(pop.Pos, pop.Mark);
                 if (!_cascadeHits.TryGetValue(pop.Cascade, out var hit)) _cascadeHits[pop.Cascade] = hit = new HashSet<int>();
                 var ctx = new HitCtx { Slot = -1, HopBonus = pop.HopBonus, Ripple = pop.Ripple, From = pop.Pos };
                 foreach (var e in _enemies.ToArray())

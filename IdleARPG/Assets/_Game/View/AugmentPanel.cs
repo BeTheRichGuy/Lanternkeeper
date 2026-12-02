@@ -56,6 +56,15 @@ namespace Lanternkeeper.View
         int _heldAtShow;
 
         public bool Visible => _root.gameObject.activeSelf;
+
+        /// <summary>F2 (only the hunt on screen): the deal stays where it is, unseen and untouchable, until the UI comes back.</summary>
+        public void Veil(bool hidden)
+        {
+            var g = _root.GetComponent<CanvasGroup>();
+            if (g == null) g = _root.gameObject.AddComponent<CanvasGroup>();
+            g.alpha = hidden ? 0f : 1f;
+            g.blocksRaycasts = !hidden;
+        }
         /// <summary>Raised after a card was taken or re-dealt here (the game saves soon).</summary>
         public Action OnChanged;
 
@@ -127,13 +136,16 @@ namespace Lanternkeeper.View
             UiKit.Label(c.Back.transform, "증강", 0f, CardH / 2f + 22f, CardW - 12f, 20f, 14, TextAnchor.UpperCenter, new Color(1f, 0.75f, 0.45f, 0.7f), title: true);
 
             c.Face = UiKit.Rect(c.Root, "face", 0f, 0f, CardW, CardH);
-            c.Tier = UiKit.Label(c.Face, "", 0f, 12f, CardW, 16f, 12, TextAnchor.UpperCenter, UiKit.Dim, title: true);
+            c.Tier = UiKit.Label(c.Face, "", 0f, 16f, CardW, 16f, 12, TextAnchor.UpperCenter, UiKit.Dim, title: true); // critique 13: 12 sat on the frame's top bar
             c.Icon = UiKit.Fill(c.Face, "icon", CardW / 2f - 32f, 34f, 64f, 64f, Color.white);
             c.Icon.preserveAspect = true;
             c.Name = UiKit.Label(c.Face, "", 10f, 108f, CardW - 20f, 40f, 15, TextAnchor.UpperCenter, UiKit.Gold, title: true);
-            c.Body = UiKit.Label(c.Face, "", 14f, 150f, CardW - 28f, 64f, 12, TextAnchor.UpperCenter, UiKit.Ink);
-            c.Branch = UiKit.Label(c.Face, "", 10f, CardH - 52f, CardW - 20f, 14f, 11, TextAnchor.UpperCenter, UiKit.Dim);
-            c.Note = UiKit.Label(c.Face, "", 10f, CardH - 34f, CardW - 20f, 28f, 12, TextAnchor.UpperCenter, new Color(1f, 0.6f, 0.25f)); // a warning, at body size (UX plan B7)
+            c.Body = UiKit.Label(c.Face, "", 14f, 150f, CardW - 28f, 56f, 12, TextAnchor.UpperCenter, UiKit.Ink);
+            GlossaryHint.Attach(_ui, c.Body);
+            // critique 10 P0-4: the warning's second line sat on the frame's border (its inner edge is ~17 px above the card's
+            // foot): branch line and warning move up so both warning lines end ~9 px inside it.
+            c.Branch = UiKit.Label(c.Face, "", 10f, CardH - 72f, CardW - 20f, 14f, 11, TextAnchor.UpperCenter, UiKit.Dim);
+            c.Note = UiKit.Label(c.Face, "", 10f, CardH - 56f, CardW - 20f, 30f, 12, TextAnchor.UpperCenter, new Color(1f, 0.6f, 0.25f)); // a warning, at body size (UX plan B7)
             // A dark film over the card that steps back while another is under the pointer (fading it let the world show through).
             c.Shade = UiKit.Fill(c.Root, "shade", 0f, 0f, CardW, CardH, Color.clear);
             return c;
@@ -182,7 +194,7 @@ namespace Lanternkeeper.View
             _flashA = 0f;
             var w = _world;
             int slot = w.Hero.Augments.Count + 1;
-            _title.text = "증강 카드 · " + slot + "번째 칸 (3칸 중)" + (slot < 3 ? "  <color=#8a8178>다음 칸 Lv " + (slot == 1 ? 20 : 40) + "</color>" : "") + (w.Hero.Rebirths > 0 ? "  <color=#8a8178>(" + (w.Hero.Rebirths + 1) + "번째 삶)</color>" : "");
+            _title.text = $"증강 카드 · {slot}번째 칸 (3칸 중)" + (slot < 3 ? $"  <color=#8a8178>다음 칸 Lv {(slot == 1 ? 20 : 40)}</color>" : "") + (w.Hero.Rebirths > 0 ? $"  <color=#8a8178>({w.Hero.Rebirths + 1}번째 삶)</color>" : "");
             // The rarest turns over last: the suspense of the deal.
             var order = new int[3] { 0, 1, 2 };
             Array.Sort(order, (a, b) =>
@@ -215,16 +227,18 @@ namespace Lanternkeeper.View
         {
             var a = c.Def;
             var col = TierColor(a.Tier, 0f);
-            c.Tier.text = "─ " + Augments.TierName(a.Tier) + " ─";
+            c.Tier.text = $"─ {Augments.TierName(a.Tier)} 등급 ─";
             c.Tier.color = col;
             c.Name.text = a.Name;
             c.Name.color = col;
-            c.Body.text = a.Text;
+            c.Body.text = GlossaryMarks.Mark(a.Text); // P2-34: the card's words are underlined and pointed at
             string icon = IconFor(a);
             c.Icon.sprite = _ui.Catalog.Has(icon) ? _ui.Catalog.Get(icon) : _ui.Catalog.Get("icon/item_amulet");
-            c.Branch.text = a.Branch >= 0 ? "갈래 · " + Talents.BranchName(_world.Hero.ClassId, a.Branch) : "공용";
-            bool turns = a.Branch >= 0 && a.Branch != _world.BranchInUse() && _world.Hero.AugSwitchSets && _world.Hero.TreeAuto;
-            c.Note.text = turns ? "고르면 지금 스킬 4개가 「" + Talents.BranchName(_world.Hero.ClassId, a.Branch) + "」 세트로 바뀝니다" : "";
+            c.Branch.text = a.Branch >= 0 ? $"갈래 · {Talents.BranchName(_world.Hero.ClassId, a.Branch)}" : "공용";
+            // critique 10 P0-3: the real number of skills the pick swaps (it said "지금 스킬 4개" to a hero with one), broken
+            // by hand so the branch name never splits ("「별의 / 장막」").
+            int changed = _world.SkillsChangedBy(a);
+            c.Note.text = changed > 0 ? $"고르면 스킬 {changed}개가\n「{Talents.BranchName(_world.Hero.ClassId, a.Branch)}」 세트로 바뀝니다" : "";
         }
 
         string IconFor(AugmentDef a)
@@ -331,7 +345,7 @@ namespace Lanternkeeper.View
             {
                 int left = Mathf.Max(0, Mathf.CeilToInt((float)(Augments.AutoPickSeconds - (_world.Time - _world.Hero.AugOfferAt))));
                 _foot.text = SimWorld.AugmentWaitsForPlayer(_world.Hero) ? "카드를 눌러 선택  ·  영구 강화입니다. 천천히 고르세요"
-                    : "카드를 눌러 선택  ·  " + left + "초 뒤 자동 선택";
+                    : $"카드를 눌러 선택  ·  {left}초 뒤 자동 선택";
             }
             if (_picked >= 0 && now - _pickedAt > 1.1f) _root.gameObject.SetActive(false);
         }

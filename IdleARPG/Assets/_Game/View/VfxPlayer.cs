@@ -15,8 +15,11 @@ namespace Lanternkeeper.View
         {
             public SpriteRenderer Sr;
             public Sprite[] Frames;
+            public int Shown = -1; // the frame index last handed to Sr (a sprite set every frame re-ran the renderer's sprite change)
             public float Fps, T, Until;
             public bool Loop, FollowHero;
+            /// <summary>11-25 party: the unit a following effect rides with when it is not the hero (null: the hero).</summary>
+            public Transform Follow;
             /// <summary>재기획 §4.1 L0: lies on the floor under every unit and settles to a faint alpha.</summary>
             public bool Ground;
             /// <summary>재기획 §4.1 L2: drawn over units, so it may stay bright only for its first quarter second.</summary>
@@ -53,11 +56,37 @@ namespace Lanternkeeper.View
             // 픽셀 VFX (희승 11-23): the sheets' near-white cores go past 1 so the bloom lights them (FxSprite).
             var fx = Resources.Load<Shader>("Shaders/FxSprite");
             _material = fx != null ? new Material(fx) : material;
+            // Another party member's sheets: the same drawing with no core past 1. Faded sheets still stack toward their
+            // own colour, so four heroes' HDR cores on one pack summed to a white bloom over it (3400_bloom_before).
+            _partyMaterial = fx != null ? new Material(fx) : material;
+            if (fx != null) _partyMaterial.SetFloat("_Hot", 1f);
         }
 
-        public bool Has(string id) => _catalog.Has($"vfx/{id}/front") || _catalog.Has($"vfx/{id}/whole");
+        readonly Material _partyMaterial;
 
-        public void BeginTick() { _spentThisTick = 0; _tickIds.Clear(); }
+        public bool Has(string id) => _catalog.Has(Key(id, Front)) || _catalog.Has(Key(id, Whole));
+
+        // The catalog names of a sheet's layers ("vfx/<id>/front|whole|behind"), built once per id: every spawn, line and
+        // projectile looked them up through a new string (perf 11-26: a third of the dungeon boss fight's garbage).
+        const int Front = 0, Whole = 1, Behind = 2;
+        static readonly int[] SizeLayers = { Front, Whole, Behind };
+        static readonly (int layer, int bias)[] DrawLayers = { (Behind, -2), (Front, 30), (Whole, 30) };
+        readonly Dictionary<string, string[]> _keys = new Dictionary<string, string[]>();
+
+        string Key(string id, int layer)
+        {
+            if (!_keys.TryGetValue(id, out var k)) _keys[id] = k = new[] { "vfx/" + id + "/front", "vfx/" + id + "/whole", "vfx/" + id + "/behind" };
+            return k[layer];
+        }
+
+        public void BeginTick() { _spentThisTick = 0; _linesThisTick = 0; _tickIds.Clear(); }
+
+        /// <summary>
+        /// 11-25 (nightmare 25 measure: 680 chain-line pieces up at once, a yellow web over the boss): lines a tick. A line's
+        /// later pieces skip the sheet budget, so the lines have their own.
+        /// </summary>
+        const int LinesPerTick = 12;
+        int _linesThisTick;
 
         // ---------- hierarchy (audit 11-24: 159 sheets at once, a 10-unit sheet opaque over every unit) ----------
         readonly Dictionary<string, int> _tickIds = new Dictionary<string, int>();
@@ -68,7 +97,20 @@ namespace Lanternkeeper.View
         Material _glowMat;
         /// <summary>A sheet this wide (world units) covers a pack: it gets the impact glow, then steps back.</summary>
         const float Wide = 2.5f;
+        /// <summary>The largest whole multiple a sheet is drawn at (3x and up reads as blocks, not pixel art).</summary>
+        public const float MaxScale = 2f;
+
+        /// <summary>
+        /// 11-25 party (docs/research/1125_endgame_readability.md §1): the alpha of what is played now. WorldView lowers it
+        /// while it plays another party member's event, so the leader's own effects and the enemies' dangers read first
+        /// (D4 shows other players' minions and traps a step back); such a sheet never counts as important either.
+        /// </summary>
+        public float SourceAlpha = 1f;
+        /// <summary>WorldView sets it while it plays another party member's event: its sheets add no light (no HDR core, no glow pass).</summary>
+        public bool Party;
         const float GlowLen = 0.2f;
+
+        Material SheetMaterial(Element recolor) => recolor != Element.None ? RampMaterial(recolor) : Party ? _partyMaterial : _material;
 
         /// <summary>
         /// Seconds into the clip of the frame that covers most (the blow): the first frame whose sprite mesh (cut tight
@@ -190,18 +232,21 @@ namespace Lanternkeeper.View
 
         public bool Spawn(string id, Vec2 cell, float scale = 1f, Color? tint = null, float rotationDeg = 0f, bool flipX = false,
             float holdSeconds = 0f, bool important = false, Vector2 stretch = default, bool followHero = false, bool ground = false,
-            Element recolor = Element.None)
+            Element recolor = Element.None, Transform follow = null)
         {
+            if (SourceAlpha < 1f) important = false; // another hero's ultimate is not the leader's moment: budgeted, faded
             if (!important && _spentThisTick >= BudgetPerTick) return false;
             id = Variant(id);
             var world = IsoProjection.ToWorld(cell);
             // Hierarchy: the sheet's drawn width decides how much room it may take.
             float alphaMul = 1f, width = 0f;
-            foreach (var sizeLayer in new[] { "front", "whole", "behind" })
-                if (_catalog.TryGetClip($"vfx/{id}/{sizeLayer}", out var sized, out _, out _)) { width = sized[0].bounds.size.x; break; }
+            foreach (var sizeLayer in SizeLayers)
+                if (_catalog.TryGetClip(Key(id, sizeLayer), out var sized, out _, out _)) { width = sized[0].bounds.size.x; break; }
             // One pixel density on screen: a sheet is drawn at a whole multiple of its art, like the units (1.5x put 3-px
             // texels beside their 2-px ones, 0.5x put 1-px sparks on them); a sheet already wide is never doubled.
-            if (stretch == default) scale = width >= Wide ? 1f : Mathf.Max(1f, Mathf.Round(scale - 0.01f));
+            // 11-25 (nightmare 25 capture): never past 2x either — a party member's meteor crater came in at radius/2 = 5x and
+            // forty 5-px-block flames covered half the screen. A wider hit shows as copies and rhythm (재기획 §4.2), not size.
+            if (stretch == default) scale = width >= Wide ? 1f : Mathf.Clamp(Mathf.Round(scale - 0.01f), 1f, MaxScale);
             float drawn = width * scale;
             bool wide = drawn >= Wide && stretch == default;
             var at2 = new Vector2(world.x, world.y);
@@ -218,16 +263,16 @@ namespace Lanternkeeper.View
                 if (again >= 1) alphaMul = important && !wide ? 0.75f : 0.6f;
             }
             bool any = false;
-            foreach (var (layer, bias) in new[] { ("behind", -2), ("front", 30), ("whole", 30) })
+            foreach (var (layer, bias) in DrawLayers)
             {
-                if (!_catalog.TryGetClip($"vfx/{id}/{layer}", out var frames, out float fps, out bool loop)) continue;
+                if (!_catalog.TryGetClip(Key(id, layer), out var frames, out float fps, out bool loop)) continue;
                 var sr = _pool.Count > 0 ? _pool.Pop() : NewRenderer();
                 sr.gameObject.SetActive(true);
                 sr.sprite = frames[0];
-                sr.sharedMaterial = recolor == Element.None ? _material : RampMaterial(recolor); // pooled: always set
+                sr.sharedMaterial = SheetMaterial(recolor); // pooled: always set
                 var tc = tint ?? Color.white;
                 if (!important) tc.a *= GameSettings.FxAlpha; // 설정: 스킬 효과 강도
-                tc.a *= alphaMul;
+                tc.a *= alphaMul * SourceAlpha;
                 if (ground) tc.a *= 0.75f; // a field is floor, never a lit slab: it starts under full strength and settles
                 sr.color = tc;
                 sr.flipX = flipX;
@@ -237,16 +282,16 @@ namespace Lanternkeeper.View
                 t.localRotation = Quaternion.Euler(0f, 0f, rotationDeg);
                 t.localScale = stretch == default ? new Vector3(scale, scale, 1f) : new Vector3(stretch.x, stretch.y, 1f);
                 float length = frames.Length / Mathf.Max(1f, fps);
-                bool frontDecay = !ground && !important && holdSeconds <= 0f && layer != "behind" && length > 0.25f;
+                bool frontDecay = !ground && !important && holdSeconds <= 0f && layer != Behind && length > 0.25f;
                 var play = new Play { Sr = sr, Frames = frames, Fps = fps, Loop = loop || holdSeconds > 0f, Until = holdSeconds > 0f ? holdSeconds : length, Base = sr.color,
-                    FollowHero = followHero, Bias = bias, Ground = ground, FrontDecay = frontDecay && !wide, Id = id, At = at2 };
+                    FollowHero = followHero, Follow = followHero ? follow : null, Bias = bias, Ground = ground, FrontDecay = frontDecay && !wide, Id = id, At = at2 };
                 // A wide sheet over the units: full for its blow, lit by a pass of pure light round it, then faint enough
                 // that the pack under it reads (D2 draws its spells as light over the monsters, not paint).
-                if (wide && !ground && holdSeconds <= 0f && layer != "behind")
+                if (wide && !ground && holdSeconds <= 0f && layer != Behind)
                 {
                     play.PeakAt = PeakTime(frames, fps);
                     play.Settle = important ? 0.6f : 0.45f;
-                    play.Glow = NewGlow();
+                    play.Glow = Party ? null : NewGlow(); // another hero's blow adds no pure light over the units
                     if (play.Glow != null)
                     {
                         var g = play.Glow;
@@ -271,8 +316,8 @@ namespace Lanternkeeper.View
         /// <summary>A projectile (drawn pointing +x) flying from <paramref name="from"/> to <paramref name="to"/>.</summary>
         public bool Projectile(string id, Vec2 from, Vec2 to, float seconds, Color? tint = null, float delay = 0f, Element recolor = Element.None)
         {
-            if (!_catalog.TryGetClip($"vfx/{id}/whole", out var frames, out float fps, out _) &&
-                !_catalog.TryGetClip($"vfx/{id}/front", out frames, out fps, out _)) return false;
+            if (!_catalog.TryGetClip(Key(id, Whole), out var frames, out float fps, out _) &&
+                !_catalog.TryGetClip(Key(id, Front), out frames, out fps, out _)) return false;
             if (_spentThisTick >= BudgetPerTick) return false;
             var a = IsoProjection.ToWorld(from) + new Vector3(0f, 0.35f, 0f); // chest height
             var b = IsoProjection.ToWorld(to) + new Vector3(0f, 0.35f, 0f);
@@ -280,8 +325,10 @@ namespace Lanternkeeper.View
             var sr = _pool.Count > 0 ? _pool.Pop() : NewRenderer();
             sr.gameObject.SetActive(true);
             sr.sprite = frames[0];
-            sr.sharedMaterial = recolor == Element.None ? _material : RampMaterial(recolor); // pooled: always set
-            sr.color = tint ?? Color.white;
+            sr.sharedMaterial = SheetMaterial(recolor); // pooled: always set
+            var pc = tint ?? Color.white;
+            pc.a *= SourceAlpha;
+            sr.color = pc;
             sr.flipX = false;
             sr.transform.localPosition = a;
             sr.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
@@ -295,15 +342,17 @@ namespace Lanternkeeper.View
         }
 
         /// <summary>A line effect (drawn along +x) stretched from <paramref name="from"/> to <paramref name="to"/>.</summary>
-        public bool Line(string id, Vec2 from, Vec2 to, Color? tint = null)
+        /// <param name="always">An enemy's move (a nemesis's pull): never left out for the hero's own lines.</param>
+        public bool Line(string id, Vec2 from, Vec2 to, Color? tint = null, bool always = false)
         {
-            if (!_catalog.TryGetClip($"vfx/{id}/whole", out var frames, out _, out _) &&
-                !_catalog.TryGetClip($"vfx/{id}/front", out frames, out _, out _)) return false;
+            if (!_catalog.TryGetClip(Key(id, Whole), out var frames, out _, out _) &&
+                !_catalog.TryGetClip(Key(id, Front), out frames, out _, out _)) return false;
             var a = IsoProjection.ToWorld(from);
             var b = IsoProjection.ToWorld(to);
             var d = b - a;
             float len = d.magnitude;
-            if (len < 0.05f) return false;
+            if (len < 0.05f || (!always && _linesThisTick >= LinesPerTick)) return false;
+            _linesThisTick++;
             float spriteLen = Mathf.Max(0.01f, frames[0].bounds.size.x);
             float angle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
             // Anchor sits at the line's start (left edge). A line much longer than its sheet is laid as copies end to end
@@ -347,7 +396,8 @@ namespace Lanternkeeper.View
                 if (p.T < 0f) continue;
                 if (!p.Sr.enabled) p.Sr.enabled = true;
                 int f = (int)(p.T * p.Fps);
-                p.Sr.sprite = p.Frames[p.Loop ? f % p.Frames.Length : Mathf.Min(f, p.Frames.Length - 1)];
+                int fi = p.Loop ? f % p.Frames.Length : Mathf.Min(f, p.Frames.Length - 1);
+                if (fi != p.Shown) { p.Shown = fi; p.Sr.sprite = p.Frames[fi]; }
                 if (p.Travel > 0f)
                 {
                     var pos = Vector3.Lerp(p.A, p.B, p.T / p.Travel);
@@ -356,8 +406,9 @@ namespace Lanternkeeper.View
                 }
                 if (p.FollowHero)
                 {
-                    p.Sr.transform.localPosition = heroWorld;
-                    p.Sr.sortingOrder = p.Ground ? GroundOrder : IsoProjection.SortOrder(heroWorld, p.Bias);
+                    var on = p.Follow != null ? _root.InverseTransformPoint(p.Follow.position) : heroWorld;
+                    p.Sr.transform.localPosition = on;
+                    p.Sr.sortingOrder = p.Ground ? GroundOrder : IsoProjection.SortOrder(on, p.Bias);
                 }
                 // Fade the last 15% so held loops and long clips leave gently.
                 float k = p.T / p.Until;
@@ -400,6 +451,27 @@ namespace Lanternkeeper.View
         }
 
         readonly Dictionary<Sprite[], int> _groundCount = new Dictionary<Sprite[], int>();
+
+        /// <summary>
+        /// P2-30: how much of a box (the hero's) the live sheets drawn over it cover, each weighted by its alpha (1 ≈ one
+        /// opaque sheet across the whole box). Floor fields do not count. Sprite boxes, so it errs toward "covered".
+        /// </summary>
+        public float Cover(float x0, float x1, float y0, float y1, int aboveOrder)
+        {
+            float area = (x1 - x0) * (y1 - y0);
+            if (area <= 0f) return 0f;
+            float sum = 0f;
+            foreach (var p in _live)
+            {
+                // A sheet riding on the hero (휠윈드, buffs, auras) is the hero's own move and shows where it is: it never
+                // turns the hero into the silhouette (11-24: the whole spin drew a flat cream ghost).
+                if (p.Ground || p.FollowHero || p.T < 0f || !p.Sr.enabled || p.Sr.sortingOrder <= aboveOrder) continue;
+                var b = p.Sr.bounds;
+                float w = Mathf.Min(x1, b.max.x) - Mathf.Max(x0, b.min.x), h = Mathf.Min(y1, b.max.y) - Mathf.Max(y0, b.min.y);
+                if (w > 0f && h > 0f) sum += w * h / area * p.Sr.color.a;
+            }
+            return sum;
+        }
 
         public void Clear()
         {

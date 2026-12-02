@@ -7,7 +7,7 @@ namespace Lanternkeeper.View
 {
     /// <summary>
     /// Top-left notices (재기획 §5.8) as small cards on the GUI canvas: an icon (the item, the skill, the monster), a
-    /// colour bar by kind or rarity, the line. The same kind within its life counts up "×N" instead of stacking.
+    /// thin pixel frame tinted by kind or rarity, the line. The same kind within its life counts up "×N" instead of stacking.
     /// Three weights: quiet (level steps, tips), normal, big (legendary or better, evolutions, act bosses — a glow and a
     /// longer stay). Four at most, newest on top. Everything also goes to the 사냥 일지 history.
     /// </summary>
@@ -18,13 +18,17 @@ namespace Lanternkeeper.View
         sealed class Card
         {
             public RectTransform Root;
-            public Image Glow, Back, Bar, Icon;
+            public Image Glow, Back, Well, Icon;
+            public NoticeFrame Frame;
+            public Color Tint;
             public Text Text;
             public CanvasGroup Group;
             public string Key;
             public int Count;
             public float T, Life;
             public bool Live;
+            /// <summary>An opening notice: the first-kill burst of notices does not push it out (critique 11).</summary>
+            public bool Pinned;
             public Weight W;
         }
 
@@ -37,6 +41,9 @@ namespace Lanternkeeper.View
         /// <summary>F2 hides the screen furniture: the cards keep counting in the journal, unseen.</summary>
         public bool Hidden { get => !_root.gameObject.activeSelf; set => _root.gameObject.SetActive(!value); }
 
+        /// <summary>Where the list starts from the top (UI px; 8 by default). A dungeon's HUD panel takes the corner: the list goes under it.</summary>
+        public float TopY { set => _root.anchoredPosition = new Vector2(8f, -value); }
+
         public ToastView(UiKit ui)
         {
             _ui = ui;
@@ -48,10 +55,12 @@ namespace Lanternkeeper.View
         /// <summary>Unity may skip the last 10 s of notices on a quit; flush them.</summary>
         public void OnApplicationQuit() => SaveHistory(true);
 
-        public void OnTick(List<SimEvent> events, SimWorld world)
+        /// <param name="leaderEvents">How many events are the leader's own (a dungeon's followers' come after them).</param>
+        public void OnTick(List<SimEvent> events, SimWorld world, int leaderEvents = int.MaxValue)
         {
-            foreach (var ev in events)
+            for (int i = 0; i < events.Count; i++)
             {
+                var ev = events[i];
                 switch (ev.Type)
                 {
                     case SimEventType.Drop when ItemStyle.IsJackpot(ev.Item):
@@ -69,52 +78,79 @@ namespace Lanternkeeper.View
                         AutoEquipped(ev.Item, 1f + ev.Value, world.LastAutoSwap != null && world.LastAutoSwap.New == ev.Item ? world.LastAutoSwap.Old : null);
                         break;
                     case SimEventType.Equip when ev.Item != null && (ev.Value >= 0.05f || ev.Item.Rarity >= Rarity.Legendary):
-                        Push("equip", "장착 · <color=" + ItemStyle.Hex(ev.Item.Rarity) + ">" + ev.Item.Name + "</color>"
-                             + (ev.Value > 0.005f ? "  <color=#9fd28a>피해 +" + (ev.Value * 100f).ToString("0") + "%</color>" : ""),
+                        Push("equip", ev.Value > 0.005f
+                                ? $"장착 · <color={ItemStyle.Hex(ev.Item.Rarity)}>{ev.Item.Name}</color>  <color=#9fd28a>피해 +{(ev.Value * 100f).ToString("0")}%</color>"
+                                : $"장착 · <color={ItemStyle.Hex(ev.Item.Rarity)}>{ev.Item.Name}</color>",
                             ItemStyle.Icon(ev.Item), new Color(0.6f, 0.9f, 0.55f), Weight.Normal);
                         break;
                     case SimEventType.Evolved:
-                        Push("evo" + ev.SkillId, "<color=#ffc060>진화 · " + (SkillBook.Get(ev.SkillId)?.Name ?? ev.SkillId) + "</color>",
+                        Push("evo" + ev.SkillId, $"<color=#ffc060>진화 · {(SkillBook.Get(ev.SkillId)?.Name ?? ev.SkillId)}</color>",
                             SkillIcon(ev.SkillId), new Color(1f, 0.7f, 0.3f), Weight.Big);
                         break;
                     case SimEventType.SkillLevelUp when (int)ev.Value % SkillBook.CopyEvery == 0:
-                        Push("copy" + ev.SkillId, "<color=#ffd890>" + ev.Text + " 숙련 " + (int)ev.Value + " · 분신 +1</color>", SkillIcon(ev.SkillId), UiKit.Gold, Weight.Normal);
+                        Push("copy" + ev.SkillId, $"<color=#ffd890>{ev.Text} 숙련 {(int)ev.Value} · 분신 +1</color>", SkillIcon(ev.SkillId), UiKit.Gold, Weight.Normal);
+                        break;
+                    // Critique 11 2.24 / 2.N12: 숙련 is told here, not over the hero (it ran into the zone line and the numbers).
+                    // One quiet card per skill that the next level rewrites in place.
+                    case SimEventType.SkillLevelUp when (int)ev.Value >= 2 && ev.SourceId == world.Hero.Id:
+                        Push("mast" + ev.SkillId, $"<color=#bcd8ff>{ev.Text} 숙련 {(int)ev.Value}</color>", SkillIcon(ev.SkillId),
+                            new Color(0.6f, 0.78f, 1f), Weight.Quiet, count: false);
+                        break;
+                    case SimEventType.Mastery when i < leaderEvents:
+                        Push("res" + ev.Res, $"<color=#c8d4ff>{FxView.ResonanceName(ev.Res)} 숙련 {((int)ev.Value == 3 ? "III" : (int)ev.Value == 2 ? "II" : "I")}</color>",
+                            null, new Color(0.72f, 0.78f, 1f), Weight.Normal, count: false);
                         break;
                     case SimEventType.WickLevelUp:
-                        Push("wick", "<color=#ffe7a0>심지 " + (int)ev.Value + "</color>", "ui/ui2_lantern_hang", new Color(1f, 0.9f, 0.6f), Weight.Normal);
+                        Push("wick", $"<color=#ffe7a0>심지 {(int)ev.Value}</color>", "ui/ui2_lantern_hang", new Color(1f, 0.9f, 0.6f), Weight.Normal);
                         break;
                     case SimEventType.Achievement:
-                        Push("ach" + ev.SkillId, "<color=#f2d98c>도전 과제 · " + ev.SkillId + "</color>"
-                             + ((int)ev.Value > 0 ? "  <color=#8a8178>등불 색 " + SimWorld.LanternColors[(int)ev.Value].name + " [X]</color>" : ""),
+                        PushFor(world, MenuId.Codex, "ach" + ev.SkillId, (int)ev.Value > 0
+                                ? $"<color=#f2d98c>도전 과제 · {ev.SkillId}</color>  <color=#8a8178>등불 색 {SimWorld.LanternColors[(int)ev.Value].name} [X]</color>"
+                                : $"<color=#f2d98c>도전 과제 · {ev.SkillId}</color>",
                             "ui/ui3_menu_codex", new Color(0.95f, 0.85f, 0.55f), Weight.Normal);
                         break;
+                    case SimEventType.Milestone: // P2-33 이정표 달력: 30 min of hunting, every sixth (3 h) a big one
+                    {
+                        bool big = ev.Depth == 1;
+                        Push("mile", $"<color={(big ? "#ffd38a" : "#f2e2b8")}>{(big ? "큰 이정표" : "이정표")} {(int)ev.Value} · 사냥 {HuntTime((int)ev.Value)}</color>  <color=#8a8178>처치 {ev.TargetId.ToString("N0")}</color>  <color=#9fd28a>{ev.SkillId}</color>",
+                            "ui/ui2_lantern_hang", big ? UiKit.Gold : new Color(0.95f, 0.88f, 0.7f), big ? Weight.Big : Weight.Normal);
+                        break;
+                    }
                     case SimEventType.Medal:
-                        Push("medal" + ev.SkillId, "<color=#e8d8a8>도감 메달 · " + ev.SkillId + " (" + SimWorld.MedalName((int)ev.Value) + ")</color>",
+                        PushFor(world, MenuId.Codex, "medal" + ev.SkillId, $"<color=#e8d8a8>도감 메달 · {ev.SkillId} ({SimWorld.MedalName((int)ev.Value)})</color>",
                             "ui/ui3_menu_codex", new Color(0.9f, 0.8f, 0.55f), Weight.Normal);
                         break;
                     case SimEventType.CampUnlocked:
-                        Push("camp", "<color=#ffcc80>야영지 개방</color>  <color=#8a8178>[Y]</color>", "ui/ui3_menu_camp", new Color(1f, 0.8f, 0.5f), Weight.Big);
+                        Push("camp", "<color=#ffcc80>잿빛 마을 개방</color>  <color=#8a8178>[Y]</color>", "ui/ui3_menu_camp", new Color(1f, 0.8f, 0.5f), Weight.Big);
                         break;
                     case SimEventType.Unlocked:
-                        Push("unlock" + ev.SkillId, "<color=#b8f0c8>" + ev.SkillId + "</color>", "ui/ui3_menu_tree", new Color(0.7f, 0.95f, 0.78f), Weight.Normal);
+                        // Critique 15: the level-up banner says the same new skills and slots in its own line (and the return card in the
+                        // town), so three more cards for them only stacked up under it: the journal keeps them, the screen does not.
+                        JournalOnly("unlock" + ev.SkillId, "<color=#b8f0c8>" + ev.SkillId + "</color>");
                         break;
                     case SimEventType.LevelUp when (int)ev.Value == SimWorld.LevelCap:
-                        Push("cap", "<color=#ffd38a>Lv " + SimWorld.LevelCap + " · 환생 가능 (야영지 [Y])</color>", "ui/ui3_menu_camp", UiKit.Gold, Weight.Big);
+                        // The demo's last level: there is no rebirth to point at (critique 15).
+                        Push("cap", Edition.Demo ? $"<color=#ffd38a>Lv {SimWorld.LevelCap} 도달 · 데모의 마지막 레벨입니다</color>"
+                            : $"<color=#ffd38a>Lv {SimWorld.LevelCap} · 환생 가능 (마을 모닥불 [Y])</color>", "ui/ui3_menu_camp", UiKit.Gold, Weight.Big);
                         break;
                     case SimEventType.LevelUp when (int)ev.Value % 10 == 0:
                         Push("level", "<color=#ffd38a>Lv " + (int)ev.Value + "</color>", null, UiKit.Gold, Weight.Quiet);
                         break;
                     case SimEventType.Rebirth:
-                        Push("rebirth", "<color=#ffb070>환생 · 잔불 " + (int)ev.Value + "</color>", "prop/camp_campfire", new Color(1f, 0.6f, 0.3f), Weight.Big);
+                        Push("rebirth", $"<color=#ffb070>환생 · 잔불 {(int)ev.Value}</color>", "prop/camp_campfire", new Color(1f, 0.6f, 0.3f), Weight.Big);
+                        break;
+                    case SimEventType.SteppedBack: // 11-25 물러나 키우기 (SimWorld.TickStuck); wording pending the text pass
+                        Push("stepback", $"<color=#ffb070>{(int)ev.Value % SimWorld.ActLength + 1}층에서 오래 막혀 {ev.Depth % SimWorld.ActLength + 1}층으로 물러나 레벨을 올립니다</color>",
+                            null, new Color(1f, 0.6f, 0.35f), Weight.Normal);
                         break;
                     case SimEventType.Letter:
-                        Push("letter", "<color=#d8c8f2>새 기록 · " + ev.SkillId + "</color>  <color=#8a8178>[U]</color>", "ui/ui3_menu_mail", new Color(0.8f, 0.72f, 0.95f), Weight.Normal);
+                        Push("letter", $"<color=#d8c8f2>새 기록 · {ev.SkillId}</color>  <color=#8a8178>[U]</color>", "ui/ui3_menu_mail", new Color(0.8f, 0.72f, 0.95f), Weight.Normal);
                         break;
                     case SimEventType.Death when FirstOfItsKind(world, ev.TargetId, out string newName, out string defId):
-                        Push("codex", "<color=#c8d8b0>도감 · 신규 적: " + newName + "</color>  <color=#8a8178>[J]</color>", EnemyIcon(defId), new Color(0.72f, 0.82f, 0.6f), Weight.Normal);
+                        PushFor(world, MenuId.Codex, "codex", $"<color=#c8d8b0>도감 · 신규 적: {newName}</color>  <color=#8a8178>[J]</color>", EnemyIcon(defId), new Color(0.72f, 0.82f, 0.6f), Weight.Normal);
                         break;
                     case SimEventType.Death when world.IsActBossFloor && IsActBoss(world, ev.TargetId):
-                        Push("boss", "<color=#ffb070>막 " + world.ActNow.Numeral + " 보스 처치 · " + world.ActNow.Boss.Name + "</color>",
+                        Push("boss", $"<color=#ffb070>막 {world.ActNow.Numeral} 보스 처치 · {world.ActNow.Boss.Name}</color>",
                             EnemyIcon(world.ActNow.Boss.Id), new Color(1f, 0.55f, 0.4f), Weight.Big);
                         break;
                 }
@@ -206,22 +242,22 @@ namespace Lanternkeeper.View
             }
             if (total > 0)
             {
-                AddHistory(sb + "개 분해 · 잿 파편 +" + _salvAsh.ToString("N0"));
+                AddHistory($"{sb}개 분해 · 잿 파편 +{_salvAsh.ToString("N0")}", KindSalvage);
                 _salvAsh = 0;
                 any = true;
             }
             if (_treePending > 0)
             {
-                AddHistory("스킬 트리 포인트 " + _treePending + "개를 자동 분배했습니다");
+                AddHistory($"스킬 트리 포인트 {_treePending}개를 자동 분배했습니다", KindGrowth);
                 _treePending = 0;
                 any = true;
             }
             if (any) _lastFlush = now;
         }
 
-        void AddHistory(string text)
+        void AddHistory(string text, string kind)
         {
-            History.Add((System.DateTime.Now, text));
+            History.Add((System.DateTime.Now, text, kind));
             Trim();
             _historyDirty = true;
         }
@@ -267,6 +303,13 @@ namespace Lanternkeeper.View
             return now > 0 && now >= w.KillsOf(defId);
         }
 
+        /// <summary>The hunting time a mark stands for: 30분, 1시간, 1시간 30분, …</summary>
+        static string HuntTime(int mark)
+        {
+            int mins = (int)(SimWorld.MilestoneAt(mark) / 60.0);
+            return mins < 60 ? $"{mins}분" : mins % 60 == 0 ? $"{mins / 60}시간" : $"{mins / 60}시간 {mins % 60}분";
+        }
+
         static bool IsActBoss(SimWorld w, int id)
         {
             foreach (var e in w.Enemies) if (e.Id == id) return e.Boss && !e.Summoned;
@@ -274,15 +317,29 @@ namespace Lanternkeeper.View
         }
 
         /// <summary>사냥 일지: the last notices with the real time they came, for someone who looked away (G).</summary>
-        public readonly List<(System.DateTime at, string text)> History = new List<(System.DateTime, string)>();
+        public readonly List<(System.DateTime at, string text, string kind)> History = new List<(System.DateTime, string, string)>();
         public const int HistoryMax = 50; // the automation lines share the list with the notices
+
+        /// <summary>UX plan E5: each history line carries one kind, which the journal filters by.</summary>
+        public const string KindGrowth = "성장", KindGear = "장비", KindCodex = "도감", KindSalvage = "분해";
+
+        /// <summary>The kind of a card by its key (drops and equips are 장비, medals and new foes 도감, a hand salvage 분해, the rest 성장).</summary>
+        static string KindOf(string key) =>
+            key.StartsWith("drop") || key.StartsWith("equip") ? KindGear
+            : key.StartsWith("medal") || key == "codex" ? KindCodex
+            : key.StartsWith("salvaged") ? KindSalvage : KindGrowth;
+
+        /// <summary>A line saved before the kinds existed: the salvage pattern is 분해, everything else 성장.</summary>
+        public static string KindOfOldLine(string text) => text.Contains("분해 · 잿 파편") ? KindSalvage : KindGrowth;
+
+        static bool KnownKind(string k) => k == KindGrowth || k == KindGear || k == KindCodex || k == KindSalvage;
 
         /// <summary>Over the cap the oldest salvage line goes first, so 자동 분해 never pushes a find or a level off the journal (critique 5).</summary>
         void Trim()
         {
             while (History.Count > HistoryMax)
             {
-                int i = History.FindIndex(h => h.text.Contains("분해 · 잿 파편"));
+                int i = History.FindIndex(h => h.kind == KindSalvage);
                 History.RemoveAt(i >= 0 && History.Count - i > 1 ? i : 0);
             }
         }
@@ -297,6 +354,7 @@ namespace Lanternkeeper.View
 
         void LoadHistory()
         {
+            if (GameBootstrap.FreshLaunch) return; // -freshstart: an empty history, as on a new player's PC
             try
             {
                 string raw = PlayerPrefs.GetString(HistoryKey, "");
@@ -304,8 +362,9 @@ namespace Lanternkeeper.View
                 foreach (var rec in raw.Split(RecordSep))
                 {
                     var f = rec.Split(FieldSep);
-                    if (f.Length == 2 && long.TryParse(f[0], out long ticks) && ticks > 0 && ticks <= System.DateTime.MaxValue.Ticks)
-                        History.Add((new System.DateTime(ticks), f[1]));
+                    // Two fields = saved before the kinds existed; three = time, text, kind.
+                    if ((f.Length == 2 || f.Length == 3) && long.TryParse(f[0], out long ticks) && ticks > 0 && ticks <= System.DateTime.MaxValue.Ticks)
+                        History.Add((new System.DateTime(ticks), f[1], f.Length == 3 && KnownKind(f[2]) ? f[2] : KindOfOldLine(f[1])));
                 }
                 while (History.Count > HistoryMax) History.RemoveAt(0);
             }
@@ -324,8 +383,9 @@ namespace Lanternkeeper.View
                 for (int i = History.Count - 1; i >= 0 && sb.Length < HistoryCharCap - 600; i--) // newest first when the cap bites
                 {
                     if (sb.Length > 0) sb.Insert(0, RecordSep);
-                    sb.Insert(0, History[i].at.Ticks.ToString() + FieldSep + History[i].text);
+                    sb.Insert(0, History[i].at.Ticks.ToString() + FieldSep + History[i].text + FieldSep + History[i].kind);
                 }
+                if (GameBootstrap.NoSaves) return; // NoSaves writes nothing (perf 11-26: capture runs overwrote the editor's history)
                 PlayerPrefs.SetString(HistoryKey, sb.ToString());
                 PlayerPrefs.Save();
             }
@@ -335,12 +395,59 @@ namespace Lanternkeeper.View
         /// <summary>A plain notice from outside the sim (first-run tips).</summary>
         public void Tip(string text) => Push("tip" + text, "<color=#cfe6ff>" + text + "</color>", null, new Color(0.65f, 0.8f, 1f), Weight.Quiet);
 
+        /// <summary>
+        /// A new hero's opening lines (critique 11: in none of the 16 early captures — as 3.5 s quiet cards the first kill's
+        /// codex, story and gear notices pushed them out at once). They stay StarterLife seconds, in the given order top to
+        /// bottom, and are never the card that makes room for a new one.
+        /// </summary>
+        public void Starter(params string[] lines)
+        {
+            for (int i = 0; i < lines.Length; i++)
+            {
+                Push("tip" + lines[i], "<color=#cfe6ff>" + lines[i] + "</color>", null, new Color(0.65f, 0.8f, 1f), Weight.Quiet, null, StarterLife);
+                var c = _cards.Find(x => x.Live && x.Key == "tip" + lines[i]);
+                if (c == null) continue; // notices off in the settings
+                c.Pinned = true;
+                c.T = -0.01f * (lines.Length - i); // newest on top: the first line reads as the youngest
+            }
+        }
+
+        public const float StarterLife = 10f;
+
+        /// <summary>
+        /// Critique 11 (`도감 · 신규 적 … [J]` with 도감 still locked): a notice that points at a locked menu waits for it to
+        /// open, the newest of each kind (a run of new enemies comes out as one card), and then shows.
+        /// </summary>
+        void PushFor(SimWorld world, MenuId menu, string key, string text, string icon, Color bar, Weight weight)
+        {
+            if (world.MenuUnlocked(menu)) { Push(key, text, icon, bar, weight); return; }
+            _waiting.RemoveAll(x => x.key == key);
+            _waiting.Add((menu, key, text, icon, bar, weight));
+            if (_waiting.Count > MaxWaiting) _waiting.RemoveAt(0);
+        }
+
+        const int MaxWaiting = 4;
+        readonly List<(MenuId menu, string key, string text, string icon, Color bar, Weight weight)> _waiting =
+            new List<(MenuId, string, string, string, Color, Weight)>();
+
+        void ReleaseWaiting()
+        {
+            if (_waiting.Count == 0 || _world == null) return;
+            for (int i = 0; i < _waiting.Count; i++)
+            {
+                var x = _waiting[i];
+                if (!_world.MenuUnlocked(x.menu)) continue;
+                _waiting.RemoveAt(i--);
+                Push(x.key, x.text, x.icon, x.bar, x.weight);
+            }
+        }
+
         /// <summary>A key changed a setting (UX audit 11-23 #11: S·P·F·O·L·X changed the build in silence): say what it is now.</summary>
         public void Setting(string text) => Push("set" + text, "<color=#ffe7b0>" + text + "</color>", null, new Color(1f, 0.85f, 0.5f), Weight.Normal);
 
         /// <summary>UX plan A7: a hand salvage says what went and how to take it back; five seconds, as long as Z answers.</summary>
         public void Salvaged(Item item) =>
-            Push("salvaged" + item.Uid, "분해: <color=" + ItemStyle.Hex(item.Rarity) + ">" + item.Name + "</color> · <color=#ffd38a>Z</color> 되돌리기",
+            Push("salvaged" + item.Uid, $"분해: <color={ItemStyle.Hex(item.Rarity)}>{item.Name}</color> · <color=#ffd38a>Z</color> 되돌리기",
                 ItemStyle.Icon(item), new Color(1f, 0.6f, 0.35f), Weight.Normal, null, 5f);
 
         /// <summary>
@@ -352,23 +459,32 @@ namespace Lanternkeeper.View
         public void AutoEquipped(Item item, float power, Item old = null)
         {
             var arrow = power >= HeroStats.BigUpAt ? GearArrow.BigUp : GearArrow.Up;
-            Push("equip" + item.Slot, ItemTooltip.SlotName(item.Slot) + " 교체 <color=" + ItemStyle.ArrowHex(arrow) + ">" + ItemStyle.ArrowGlyph(arrow) + "</color> "
-                 + ItemStyle.Pct(power) + "  <color=" + ItemStyle.Hex(item.Rarity) + ">" + item.Name + "</color>",
+            string journal = old != null
+                ? $"<color={ItemStyle.Hex(item.Rarity)}>{item.Name}</color> 장착 ← <color={ItemStyle.Hex(old.Rarity)}>{old.Name}</color>  <color={ItemStyle.ArrowHex(arrow)}>전투력 {ItemStyle.Pct(power)}</color>"
+                : $"<color={ItemStyle.Hex(item.Rarity)}>{item.Name}</color> 장착 ({ItemTooltip.SlotName(item.Slot)})  <color={ItemStyle.ArrowHex(arrow)}>전투력 {ItemStyle.Pct(power)}</color>";
+            Push("equip" + item.Slot, $"{ItemTooltip.SlotName(item.Slot)} 교체 <color={ItemStyle.ArrowHex(arrow)}>{ItemStyle.ArrowGlyph(arrow)}</color> {ItemStyle.Pct(power)}  <color={ItemStyle.Hex(item.Rarity)}>{item.Name}</color>",
                 ItemStyle.Icon(item), new Color(0.36f, 0.84f, 0.42f), Weight.Normal,
                 // The journal line names both pieces: what it took off, what it put on, and the 전투력 gained.
-                "<color=" + ItemStyle.Hex(item.Rarity) + ">" + item.Name + "</color> 장착"
-                + (old != null ? " ← <color=" + ItemStyle.Hex(old.Rarity) + ">" + old.Name + "</color>" : " (" + ItemTooltip.SlotName(item.Slot) + ")")
-                + "  <color=" + ItemStyle.ArrowHex(arrow) + ">전투력 " + ItemStyle.Pct(power) + "</color>");
+                journal);
         }
 
         /// <summary>재기획 §7.5 정체 알림: the hunt has not passed its best floor for a while and keeps dying.</summary>
         public void Stuck(int minutes, int deaths) =>
-            Push("stuck", "<color=#ffb070>" + minutes + "분째 같은 곳에서 막혀 있어요</color>  <color=#8a8178>사망 " + deaths + " · 장비·트리 확인 [Tab][T]</color>",
+            Push("stuck", $"<color=#ffb070>{minutes}분째 같은 곳에서 막혔습니다</color>  <color=#8a8178>사망 {deaths} · 장비·트리 확인 [Tab][T]</color>",
                 "ui/ui3_menu_gear", new Color(1f, 0.6f, 0.35f), Weight.Big);
 
-        void Push(string key, string text, string icon, Color bar, Weight weight, string journal = null, float life = 0f)
+        /// <param name="count">False: a card of the same key still up takes the new text (a level that rose again), no ×N.</param>
+        /// <summary>A line for the 알림 기록 only (no card on the screen).</summary>
+        void JournalOnly(string key, string text)
         {
-            History.Add((System.DateTime.Now, journal ?? text));
+            History.Add((System.DateTime.Now, text, KindOf(key)));
+            Trim();
+            _historyDirty = true;
+        }
+
+        void Push(string key, string text, string icon, Color bar, Weight weight, string journal = null, float life = 0f, bool count = true)
+        {
+            History.Add((System.DateTime.Now, journal ?? text, KindOf(key)));
             Trim();
             _historyDirty = true;
             if (!GameSettings.Notices) return; // off in settings: the journal still keeps it
@@ -377,8 +493,8 @@ namespace Lanternkeeper.View
             foreach (var c in _cards)
                 if (c.Live && c.Key == key)
                 {
-                    c.Count++;
-                    c.Text.text = text + "  <color=#8a8178>×" + c.Count + "</color>";
+                    c.Count = count ? c.Count + 1 : 1;
+                    c.Text.text = count ? text + "  <color=#8a8178>×" + c.Count + "</color>" : text;
                     c.T = Mathf.Min(c.T, 0.2f);
                     Fit(c);
                     return;
@@ -387,9 +503,11 @@ namespace Lanternkeeper.View
             Card card = null;
             int live = 0;
             foreach (var x in _cards) if (x.Live) live++;
-            if (live >= Max) foreach (var x in _cards) if (x.Live && (card == null || x.T > card.T)) card = x; // the oldest goes
+            if (live >= Max) foreach (var x in _cards) if (x.Live && !x.Pinned && x.W != Weight.Big && (card == null || x.T > card.T)) card = x; // the oldest goes; a big one (boss, town, level cap) outlasts the small ones (critique 15: eight boss drops pushed the boss line off in under a second)
+            if (live >= Max && card == null) foreach (var x in _cards) if (x.Live && !x.Pinned && (card == null || x.T > card.T)) card = x; // all big: the oldest
             if (card == null) card = _cards.Find(x => !x.Live);
             if (card == null) { card = NewCard(); _cards.Add(card); }
+            card.Pinned = false;
             card.Key = key;
             card.Count = 1;
             card.W = weight;
@@ -398,10 +516,11 @@ namespace Lanternkeeper.View
             card.Live = true;
             card.Text.text = text;
             bool hasIcon = icon != null && _ui.Catalog.Has(icon);
-            card.Icon.enabled = hasIcon;
+            card.Icon.enabled = card.Well.enabled = hasIcon;
             if (hasIcon) card.Icon.sprite = _ui.Catalog.Get(icon);
             card.Text.rectTransform.anchoredPosition = new Vector2(hasIcon ? 34f : 10f, -8f);
-            card.Bar.color = bar;
+            card.Tint = bar;
+            card.Frame.Accent = bar;
             card.Root.gameObject.SetActive(true);
             Fit(card);
         }
@@ -425,16 +544,22 @@ namespace Lanternkeeper.View
             c.Glow = UiKit.Fill(c.Root, "glow", -16f, -10f, CardW + 32f, CardH + 20f, Color.clear);
             c.Glow.sprite = UiKit.Glow(_ui, 64);
             c.Back = UiKit.Fill(c.Root, "back", 0f, 0f, CardW, CardH, new Color(0.03f, 0.027f, 0.035f, 0.88f));
-            c.Bar = UiKit.Fill(c.Root, "bar", 0f, 0f, 3f, CardH, Color.white);
-            c.Icon = _ui.Sprite(c.Root, "ui/dot", 6f, 3f, 24f, 24f);
+            // 12-02: a thin pixel frame in the kind's colour instead of the left stripe; the icon sits in a dark well.
+            c.Frame = NoticeFrame.Dress(c.Root, Color.white);
+            c.Well = UiKit.Fill(c.Root, "well", 5f, 4f, 22f, 22f, new Color(0f, 0f, 0f, 0.55f));
+            c.Icon = _ui.Sprite(c.Root, "ui/dot", 6f, 5f, 20f, 20f);
             c.Text = UiKit.Label(c.Root, "", 34f, 8f, CardW - 40f, 14f, 12, TextAnchor.UpperLeft, UiKit.Ink);
             c.Text.horizontalOverflow = HorizontalWrapMode.Overflow;
             return c;
         }
 
+        /// <summary>Critique 12 #14: the opening lines step aside while a modal card (the augment deal) is up; their clock waits too.</summary>
+        public bool StartersHidden;
+
         public void Render(float dt)
         {
             Flush();
+            ReleaseWaiting();
             SaveHistory();
             dt = Mathf.Min(dt, 0.1f); // a stalled frame (window switch, load) must not eat the notices whole
             // Newest on top.
@@ -443,6 +568,12 @@ namespace Lanternkeeper.View
             foreach (var c in _cards)
             {
                 if (!c.Live) continue;
+                if (c.Pinned)
+                {
+                    bool up = c.Root.gameObject.activeSelf;
+                    if (StartersHidden == up) c.Root.gameObject.SetActive(!StartersHidden);
+                    if (StartersHidden) continue;
+                }
                 c.T += dt;
                 if (c.T >= c.Life) { c.Live = false; c.Root.gameObject.SetActive(false); continue; }
                 // Slides in from the left, fades out; positions step to whole UI pixels.
@@ -451,7 +582,7 @@ namespace Lanternkeeper.View
                 float a = Mathf.Clamp01(c.T / 0.15f) * Mathf.Clamp01((c.Life - c.T) / 0.6f);
                 a = Mathf.Round(a * 8f) / 8f; // eight steps: the canvas rebuilds a few times per card, not every frame
                 if (!Mathf.Approximately(c.Group.alpha, a)) c.Group.alpha = a;
-                var glow = c.W == Weight.Big ? new Color(c.Bar.color.r, c.Bar.color.g, c.Bar.color.b, 0.35f) : Color.clear;
+                var glow = c.W == Weight.Big ? new Color(c.Tint.r, c.Tint.g, c.Tint.b, 0.35f) : Color.clear;
                 if (c.Glow.color != glow) c.Glow.color = glow;
                 row++;
             }

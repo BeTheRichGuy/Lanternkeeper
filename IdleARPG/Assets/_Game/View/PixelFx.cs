@@ -27,6 +27,8 @@ namespace Lanternkeeper.View
         public static readonly PixelRamp Blood = new PixelRamp("#1e0203", "#4a0709", "#86100f", "#b42a1e", "#e0614a");
         /// <summary>Danger: every enemy warning, whatever the act (red reads as "move" everywhere).</summary>
         public static readonly PixelRamp Danger = new PixelRamp("#2a0505", "#7a0d0d", "#d0241a", "#ff6a3a", "#ffd2a0");
+        /// <summary>The danger rim drawn over every effect: no peach or white (the heroes' fire and light are those), red to the core, so it reads against them.</summary>
+        public static readonly PixelRamp DangerRim = new PixelRamp("#3a0606", "#a01010", "#e8281c", "#ff3b2e", "#ff7a66");
         public static readonly PixelRamp Ash = new PixelRamp("#141210", "#2c2824", "#4a443d", "#6e665c", "#948a7e");
 
         public static PixelRamp Of(Element e, PixelRamp none = null)
@@ -96,7 +98,7 @@ namespace Lanternkeeper.View
         }
 
         public const float ArtPx = 1f / IsoProjection.PPU;
-        const int Max = 140;
+        const int Max = 140, WarnRoom = 32;
         readonly Transform _root;
         readonly Material _material;
         readonly Sprite _quad;
@@ -128,10 +130,15 @@ namespace Lanternkeeper.View
         /// <param name="w">Width in world units (art pixels / 64).</param>
         /// <param name="h">Height in world units: half the width lays a round thing on the iso floor.</param>
         /// <param name="add">0 = painted over the scene, 1 = pure added light.</param>
+        /// <summary>P2-35 적 이펙트: set around an enemy's event; its warnings (<see cref="FxShape.Warn"/>) never take it.</summary>
+        public float AlphaMul = 1f;
+
         public void Add(FxShape kind, Vector3 world, float w, float h, float life, PixelRamp ramp, int order,
             float boost = 2.2f, float add = 0.4f, float angle = 0f, float param = 0f, float delay = 0f, float alpha = 1f)
         {
-            if (_live.Count >= Max || life <= 0f) return;
+            // An enemy's warning always gets drawn (11-25 nightmare 25 capture: the party's effects held all 140 and the
+            // nemesis's pull was never shown): it has room kept past the cap that nothing else may take.
+            if (life <= 0f || _live.Count >= (kind == FxShape.Warn ? Max + WarnRoom : Max)) return;
             int pw = Mathf.Max(4, Even(Mathf.RoundToInt(w / ArtPx))), ph = Mathf.Max(4, Even(Mathf.RoundToInt(h / ArtPx)));
             var s = _pool.Count > 0 ? _pool.Pop() : new Shape { Sr = NewRenderer() };
             s.Sr.gameObject.SetActive(true);
@@ -141,7 +148,7 @@ namespace Lanternkeeper.View
             t.localPosition = Snap(world);
             t.localScale = new Vector3(pw * ArtPx, ph * ArtPx, 1f);
             s.Kind = kind; s.T = -delay; s.Life = life; s.Seed = Random.value; s.Angle = angle; s.Param = param;
-            s.Boost = boost; s.Add = add; s.Alpha = alpha; s.Px = new Vector2(pw, ph); s.Ramp = ramp;
+            s.Boost = boost; s.Add = add; s.Alpha = kind == FxShape.Warn ? alpha : alpha * AlphaMul; s.Px = new Vector2(pw, ph); s.Ramp = ramp;
             Apply(s, 0f);
             _live.Add(s);
         }
@@ -222,9 +229,25 @@ namespace Lanternkeeper.View
         readonly Pt[] _p = new Pt[Max];
         int _n;
         readonly Mesh _addMesh = new Mesh(), _paintMesh = new Mesh();
-        readonly List<Vector3> _av = new List<Vector3>(), _pv = new List<Vector3>();
-        readonly List<Color> _ac = new List<Color>(), _pc = new List<Color>();
-        readonly List<int> _ai = new List<int>(), _pi = new List<int>();
+        // Perf 11-26: the two layers' quads in plain arrays — a List.Add for every vertex, colour and index was the dungeon boss
+        // fight's largest script cost. Every quad's six indices follow one pattern, so one table serves both meshes.
+        readonly QuadBuf _add = new QuadBuf(), _paint = new QuadBuf();
+        int[] _idx = new int[0];
+
+        sealed class QuadBuf
+        {
+            public Vector3[] V = new Vector3[1024];
+            public Color[] C = new Color[1024];
+            public int N; // vertices in use
+
+            public void Quad(float x0, float y0, float x1, float y1, Color col)
+            {
+                if (N + 4 > V.Length) { System.Array.Resize(ref V, V.Length * 2); System.Array.Resize(ref C, C.Length * 2); }
+                V[N] = new Vector3(x0, y0, 0f); V[N + 1] = new Vector3(x1, y0, 0f); V[N + 2] = new Vector3(x1, y1, 0f); V[N + 3] = new Vector3(x0, y1, 0f);
+                C[N] = col; C[N + 1] = col; C[N + 2] = col; C[N + 3] = col;
+                N += 4;
+            }
+        }
 
         public int Count => _n;
 
@@ -266,7 +289,7 @@ namespace Lanternkeeper.View
 
         public void Render(float dt)
         {
-            _av.Clear(); _ac.Clear(); _ai.Clear(); _pv.Clear(); _pc.Clear(); _pi.Clear();
+            _add.N = 0; _paint.N = 0;
             for (int i = _n - 1; i >= 0; i--)
             {
                 ref var p = ref _p[i];
@@ -276,18 +299,28 @@ namespace Lanternkeeper.View
                 Step(ref p, dt);
                 Draw(ref p);
             }
-            Fill(_addMesh, _av, _ac, _ai);
-            Fill(_paintMesh, _pv, _pc, _pi);
+            Fill(_addMesh, _add);
+            Fill(_paintMesh, _paint);
         }
 
-        static void Fill(Mesh mesh, List<Vector3> v, List<Color> c, List<int> idx)
+        void Fill(Mesh mesh, QuadBuf b)
         {
             mesh.Clear();
-            if (v.Count == 0) return;
-            mesh.indexFormat = v.Count > 60000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
-            mesh.SetVertices(v);
-            mesh.SetColors(c);
-            mesh.SetTriangles(idx, 0);
+            if (b.N == 0) return;
+            mesh.indexFormat = b.N > 60000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+            mesh.SetVertices(b.V, 0, b.N);
+            mesh.SetColors(b.C, 0, b.N);
+            int count = b.N / 4 * 6;
+            if (_idx.Length < count)
+            {
+                // quad q: 4q, 4q+1, 4q+2, 4q, 4q+2, 4q+3 (the order the lists were filled in)
+                _idx = new int[Mathf.Max(count, _idx.Length * 2)];
+                for (int q = 0, v = 0; q + 5 < _idx.Length; q += 6, v += 4)
+                {
+                    _idx[q] = v; _idx[q + 1] = v + 1; _idx[q + 2] = v + 2; _idx[q + 3] = v; _idx[q + 4] = v + 2; _idx[q + 5] = v + 3;
+                }
+            }
+            mesh.SetTriangles(_idx, 0, count, 0);
             mesh.bounds = new Bounds(Vector3.zero, new Vector3(100000f, 100000f, 10f));
         }
 
@@ -310,7 +343,7 @@ namespace Lanternkeeper.View
         {
             float k = p.T / p.Life;                     // 0 → 1 over life
             var at = new Vector2(p.G.x, p.G.y + p.H);
-            int before = _ac.Count, beforeP = _pc.Count;
+            int before = _add.N, beforeP = _paint.N;
             switch (p.Kind)
             {
                 case PxKind.Spark:
@@ -321,12 +354,12 @@ namespace Lanternkeeper.View
                     float speed = vel.magnitude;
                     int trail = Mathf.Clamp(Mathf.RoundToInt(speed * 0.022f / Px), 0, 5);
                     var dir = speed > 1e-4f ? vel / speed : Vector2.zero;
-                    Quad(_av, _ac, _ai, at, p.Size, col);
+                    Quad(_add, at, p.Size, col);
                     for (int j = 1; j <= trail; j++)
                     {
                         var tc = Hot(p.Ramp, 0.75f - k - j * 0.12f, 1.6f);
                         tc.a *= 1f - j / (trail + 1f);
-                        Quad(_av, _ac, _ai, at - dir * (j * Px), 1f, tc);
+                        Quad(_add, at - dir * (j * Px), 1f, tc);
                     }
                     break;
                 }
@@ -334,7 +367,7 @@ namespace Lanternkeeper.View
                 {
                     var col = Hot(p.Ramp, 0.85f - k * 0.7f, 1.8f);
                     col.a *= (0.65f + 0.35f * Mathf.Sin(p.T * 30f + p.Seed * 40f)) * (1f - k * k);
-                    Quad(_av, _ac, _ai, at, p.Size, col);
+                    Quad(_add, at, p.Size, col);
                     break;
                 }
                 case PxKind.Edge:
@@ -342,21 +375,21 @@ namespace Lanternkeeper.View
                     // The coloured skin around a bolt's white heart.
                     var col = p.Ramp.C[2];
                     col.a = 0.9f * (1f - k);
-                    Quad(_av, _ac, _ai, at, p.Size, col);
+                    Quad(_add, at, p.Size, col);
                     break;
                 }
                 case PxKind.Glow:
                 {
                     var col = Hot(p.Ramp, 0.5f, 1f);
                     col.a = 0.28f * (1f - k);
-                    Disc(_av, _ac, _ai, at, Mathf.Max(1f, p.Size * (0.7f + 0.3f * k)), col);
+                    Disc(_add, at, Mathf.Max(1f, p.Size * (0.7f + 0.3f * k)), col);
                     break;
                 }
                 case PxKind.Debris:
                 {
                     var col = p.Ramp.C[p.Seed < 0.5f ? 0 : 1];
                     col.a = 1f - Mathf.Clamp01((k - 0.75f) / 0.25f);
-                    Quad(_pv, _pc, _pi, at, p.Size, col);
+                    Quad(_paint, at, p.Size, col);
                     break;
                 }
                 case PxKind.Shard:
@@ -364,21 +397,21 @@ namespace Lanternkeeper.View
                     var col = p.Ramp.C[p.Seed < 0.4f ? 4 : 3];
                     col.a = 1f - k * k;
                     bool tall = Mathf.Abs(p.VH) > Mathf.Abs(p.V.x);
-                    QuadWH(_pv, _pc, _pi, at, tall ? 1f : p.Size, tall ? p.Size : 1f, col);
+                    QuadWH(_paint, at, tall ? 1f : p.Size, tall ? p.Size : 1f, col);
                     break;
                 }
                 case PxKind.Smoke:
                 {
                     var col = Color.Lerp(p.Ramp.C[0], new Color(0.09f, 0.08f, 0.08f), 0.45f);
                     col.a = 0.3f * (1f - k) * Mathf.Clamp01(p.T / 0.08f); // 0.42 read as soft bokeh over the fight
-                    Disc(_pv, _pc, _pi, at, Mathf.Max(1f, p.Size * (0.45f + 0.75f * k)), col);
+                    Disc(_paint, at, Mathf.Max(1f, p.Size * (0.45f + 0.75f * k)), col);
                     break;
                 }
             }
             if ((at - HeroChest).sqrMagnitude < HeroClear * HeroClear)
             {
-                for (int i = before; i < _ac.Count; i++) { var c = _ac[i]; c.a *= 0.5f; _ac[i] = c; }
-                for (int i = beforeP; i < _pc.Count; i++) { var c = _pc[i]; c.a *= 0.5f; _pc[i] = c; }
+                for (int i = before; i < _add.N; i++) _add.C[i].a *= 0.5f;
+                for (int i = beforeP; i < _paint.N; i++) _paint.C[i].a *= 0.5f;
             }
         }
 
@@ -390,22 +423,19 @@ namespace Lanternkeeper.View
             return c;
         }
 
-        static void Quad(List<Vector3> v, List<Color> c, List<int> idx, Vector2 at, float sizePx, Color col) =>
-            QuadWH(v, c, idx, at, sizePx, sizePx, col);
+        static void Quad(QuadBuf buf, Vector2 at, float sizePx, Color col) =>
+            QuadWH(buf, at, sizePx, sizePx, col);
 
-        static void QuadWH(List<Vector3> v, List<Color> c, List<int> idx, Vector2 at, float wPx, float hPx, Color col)
+        static void QuadWH(QuadBuf buf, Vector2 at, float wPx, float hPx, Color col)
         {
             int w = Mathf.Max(1, Mathf.RoundToInt(wPx)), h = Mathf.Max(1, Mathf.RoundToInt(hPx));
             float x0 = Mathf.Round(at.x / Px - w * 0.5f) * Px, y0 = Mathf.Round(at.y / Px - h * 0.5f) * Px;
             float x1 = x0 + w * Px, y1 = y0 + h * Px;
-            int b = v.Count;
-            v.Add(new Vector3(x0, y0, 0f)); v.Add(new Vector3(x1, y0, 0f)); v.Add(new Vector3(x1, y1, 0f)); v.Add(new Vector3(x0, y1, 0f));
-            c.Add(col); c.Add(col); c.Add(col); c.Add(col);
-            idx.Add(b); idx.Add(b + 1); idx.Add(b + 2); idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
+            buf.Quad(x0, y0, x1, y1, col);
         }
 
         /// <summary>A pixel disc, one strip per row (smoke puffs and light blobs stay pixel-round, not square).</summary>
-        static void Disc(List<Vector3> v, List<Color> c, List<int> idx, Vector2 at, float rPx, Color col)
+        static void Disc(QuadBuf buf, Vector2 at, float rPx, Color col)
         {
             int r = Mathf.Max(1, Mathf.RoundToInt(rPx));
             float cx = Mathf.Round(at.x / Px) * Px, cy = Mathf.Round(at.y / Px) * Px;
@@ -415,10 +445,7 @@ namespace Lanternkeeper.View
                 int half = Mathf.RoundToInt(Mathf.Sqrt(Mathf.Max(0f, r * r - yy * yy)));
                 if (half <= 0) continue;
                 float x0 = cx - half * Px, x1 = cx + half * Px, y0 = cy + y * Px, y1 = y0 + Px;
-                int b = v.Count;
-                v.Add(new Vector3(x0, y0, 0f)); v.Add(new Vector3(x1, y0, 0f)); v.Add(new Vector3(x1, y1, 0f)); v.Add(new Vector3(x0, y1, 0f));
-                c.Add(col); c.Add(col); c.Add(col); c.Add(col);
-                idx.Add(b); idx.Add(b + 1); idx.Add(b + 2); idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
+                buf.Quad(x0, y0, x1, y1, col);
             }
         }
     }
@@ -650,7 +677,7 @@ namespace Lanternkeeper.View
                     // A level: light falls on the hero, a circle opens under the feet, embers rise (idle satisfaction).
                     var feet = IsoProjection.ToWorld(_world.Hero.Pos);
                     Shapes.Add(FxShape.Beam, feet + new Vector3(0f, 2.05f, 0f), 0.9f, 4.2f, 0.7f, PixelRamp.Holy, IsoProjection.SortOrder(feet, 46), 1.8f, 0.6f);
-                    Shapes.Add(FxShape.Sigil, feet, 2.2f, 1.1f, 1.2f, PixelRamp.Holy, VfxPlayer.GroundOrder + 5, 1.7f, 0.5f);
+                    SigilStack(feet, 2.2f, 1.2f, PixelRamp.Holy, 1.7f, 4);
                     var f2 = new Vector2(feet.x, feet.y);
                     for (int i = 0; i < 24; i++)
                         Parts.Emit(PxKind.Ember, f2 + Iso(Random.value - 0.5f, Random.value - 0.5f) * 2.2f, 0.05f, Vector2.zero, 0.8f + Random.value * 1.4f, 1f + Random.value * 0.8f, Random.value < 0.3f ? 2f : 1f, PixelRamp.Holy, -0.4f, Random.value * 0.35f);
@@ -661,8 +688,10 @@ namespace Lanternkeeper.View
                     // An enemy's coming blow: the danger zone on the floor (under everything) that fills and flashes.
                     float r = Mathf.Max(0.6f, ev.Value);
                     Shapes.Add(FxShape.Warn, IsoProjection.ToWorld(ev.Pos), 1.414f * r * 1.05f, 0.707f * r * 1.05f, Mathf.Max(0.2f, ev.Depth * 0.1f), PixelRamp.Danger, VfxPlayer.GroundOrder + 6, 1.3f, 0.2f, alpha: 0.9f);
-                    // …and faintly over everything, so it shows through the hero's own effects (재기획 §4.1).
-                    Shapes.Add(FxShape.Warn, IsoProjection.ToWorld(ev.Pos), 1.414f * r * 1.05f, 0.707f * r * 1.05f, Mathf.Max(0.2f, ev.Depth * 0.1f), PixelRamp.Danger, 30980, 1.2f, 0.6f, alpha: 0.3f);
+                    // …and faintly over everything, so it shows through the hero's own effects (재기획 §4.1). E3 capture 11-25:
+                    // at 0.3 a boss's wave and a charge's landing were lost under late heroes' effects; 0.45. Critique 14 (a party of four, boss floor): still
+                    // lost, so this layer is the rim alone (param 1: a heavy rim, a faint fill) at 0.8.
+                    Shapes.Add(FxShape.Warn, IsoProjection.ToWorld(ev.Pos), 1.414f * r * 1.05f, 0.707f * r * 1.05f, Mathf.Max(0.2f, ev.Depth * 0.1f), PixelRamp.DangerRim, 30980, 1.2f, 0.6f, param: 1f, alpha: 0.85f);
                     break;
                 }
                 case SimEventType.Slam:
@@ -681,7 +710,8 @@ namespace Lanternkeeper.View
         {
             var a = Floor(fromCell) + new Vector2(0f, 0.35f);
             var b = Floor(toCell) + new Vector2(0f, 0.35f);
-            for (int strike = 0; strike < 2; strike++)
+            int strikes = GameSettings.CalmFlash ? 1 : 2; // 설정: 번쩍임 줄이기 — one strike, no flicker (XAG 118: fewer flashes)
+            for (int strike = 0; strike < strikes; strike++)
             {
                 float d = delay + strike * 0.07f;
                 var pts = Jag(a, b, 4);
@@ -834,6 +864,22 @@ namespace Lanternkeeper.View
                 Debris(ev.Pos, PixelRamp.Blood, 2 + tier, 1.1f, 0.35f, dir);
         }
 
+        /// <summary>
+        /// A summoning circle in layers (sprite-stacking plan SS-5): the floor circle, then copies rising 6 art px apart,
+        /// each a beat later, smaller and fainter, turning the other way from the one under it — a column of rune rings.
+        /// Every layer stays in the floor band (under the units).
+        /// </summary>
+        void SigilStack(Vector3 feet, float width, float life, PixelRamp ramp, float boost, int layers)
+        {
+            for (int k = 0; k < layers; k++)
+            {
+                float s = 1f - 0.15f * k;
+                Shapes.Add(FxShape.Sigil, feet + new Vector3(0f, k * 6f * PixelShapes.ArtPx, 0f), width * s, width * 0.5f * s, life,
+                    ramp, VfxPlayer.GroundOrder + 5 + k, boost, 0.5f, param: k % 2 == 0 ? 0f : -1f, delay: k * 0.06f,
+                    alpha: Mathf.Max(0.4f, 1f - 0.2f * k));
+            }
+        }
+
         void Cast(in SimEvent ev)
         {
             var def = string.IsNullOrEmpty(ev.SkillId) ? null : SkillBook.Get(ev.SkillId);
@@ -848,7 +894,7 @@ namespace Lanternkeeper.View
                 Punch(ramp.C[3]);
                 _sigilReadyAt = Time.unscaledTime + 2f;
                 var feet = IsoProjection.ToWorld(_world.Hero.Pos);
-                Shapes.Add(FxShape.Sigil, feet, 2.6f, 1.3f, 0.9f, ramp, VfxPlayer.GroundOrder + 5, 1.8f, 0.5f);
+                SigilStack(feet, 2.6f, 0.9f, ramp, 1.8f, 5);
             }
             // A swing that cuts (melee classes): a smear of the blade's arc in front of the hero.
             if (def != null && HeroStats.IsMeleeClass(_world.Hero.ClassId) && (def.Shape == SkillShape.Cone || def.Shape == SkillShape.Single || def == SkillBook.Basic))
